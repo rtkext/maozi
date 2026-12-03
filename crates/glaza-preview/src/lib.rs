@@ -1,0 +1,132 @@
+//! File preview loading, metadata inspection, search, and pure-Rust syntax highlighting.
+
+pub mod handlers;
+pub mod highlight;
+pub mod loader;
+pub mod metadata;
+pub mod model;
+pub mod search;
+pub mod sha256;
+
+pub use highlight::{
+    HighlightedSpan, LineHighlight, TokenKind, detect_language, highlight_line,
+};
+pub use loader::read_preview;
+pub use metadata::read_metadata;
+pub use model::{
+    FileMetadata, MAX_PREVIEW_IMAGE_DIM, PreviewData, PreviewDirItem, SearchResult,
+    guess_mime_for_path,
+};
+pub use search::search_files;
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        MAX_PREVIEW_IMAGE_DIM, PreviewData, read_metadata, read_preview,
+        search::walk_search_name,
+    };
+    use glaza_platform::archive::{extract_archive, is_archive_path};
+    use std::{fs, process::Command, sync::atomic::AtomicU64};
+
+    #[tokio::test]
+    async fn previews_directory_text_image_downscale_metadata_and_extract() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().canonicalize().unwrap();
+        let txt = dir.join("hello.rs");
+        fs::write(&txt, "fn main() {}\n").unwrap();
+        fs::write(dir.join(".secret"), "hidden").unwrap();
+        let bin = dir.join("raw.bin");
+        fs::write(&bin, [0u8, 1, 2, 3, 255]).unwrap();
+
+        let img_path = dir.join("big.png");
+        let img = image::RgbaImage::from_pixel(1800, 900, image::Rgba([255, 0, 0, 255]));
+        img.save(&img_path).unwrap();
+
+        let seq = AtomicU64::new(1);
+
+        match read_preview(dir.to_str().unwrap(), false, 1, Some(&seq))
+            .await
+            .unwrap()
+        {
+            PreviewData::Directory { items, .. } => {
+                assert!(!items.iter().any(|i| i.name == ".secret"));
+                assert!(items.iter().any(|i| i.name == "hello.rs"));
+            }
+            other => panic!("expected directory preview, got {other:?}"),
+        }
+
+        match read_preview(txt.to_str().unwrap(), false, 1, Some(&seq))
+            .await
+            .unwrap()
+        {
+            PreviewData::Text {
+                language,
+                content,
+                lines,
+                ..
+            } => {
+                assert_eq!(language, "rust");
+                assert_eq!(lines, 1);
+                assert_eq!(content, "fn main() {}\n");
+            }
+            other => panic!("expected text preview, got {other:?}"),
+        }
+
+        match read_preview(img_path.to_str().unwrap(), false, 1, Some(&seq))
+            .await
+            .unwrap()
+        {
+            PreviewData::Image {
+                orig_width,
+                orig_height,
+                tex_width,
+                tex_height,
+                ..
+            } => {
+                assert_eq!((orig_width, orig_height), (1800, 900));
+                assert!(tex_width <= MAX_PREVIEW_IMAGE_DIM as usize);
+                assert!(tex_height <= MAX_PREVIEW_IMAGE_DIM as usize);
+            }
+            other => panic!("expected image preview, got {other:?}"),
+        }
+
+        match read_preview(bin.to_str().unwrap(), false, 1, Some(&seq))
+            .await
+            .unwrap()
+        {
+            PreviewData::Binary { total_bytes, .. } => assert_eq!(total_bytes, 5),
+            other => panic!("expected binary preview, got {other:?}"),
+        }
+
+        let meta = read_metadata(txt.to_str().unwrap(), Some("-rw-r--r--")).unwrap();
+        assert_eq!(meta.kind, "rs");
+        assert_eq!(meta.perms, "rw-r--r--");
+        assert!(meta.checksum.as_deref().is_some_and(|c| c.contains("...")));
+
+        // Build a real .tar.gz archive and extract it in-place without opening Finder.
+        let payload_dir = dir.join("bundle");
+        fs::create_dir(&payload_dir).unwrap();
+        fs::write(payload_dir.join("inside.txt"), "ok").unwrap();
+        let tgz = dir.join("bundle.tar.gz");
+        let tar_ok = Command::new("tar")
+            .args([
+                "-czf",
+                tgz.to_str().unwrap(),
+                "-C",
+                dir.to_str().unwrap(),
+                "bundle",
+            ])
+            .status()
+            .unwrap()
+            .success();
+        assert!(tar_ok);
+        assert!(is_archive_path(&tgz));
+        fs::remove_dir_all(&payload_dir).unwrap();
+        let extracted = extract_archive(&tgz).unwrap();
+        assert!(extracted.join("inside.txt").is_file());
+
+        let hits = walk_search_name(&dir, "hello", false);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "hello.rs");
+    }
+}

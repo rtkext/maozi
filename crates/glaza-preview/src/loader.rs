@@ -1,0 +1,82 @@
+//! Asynchronous preview dispatcher across directory, image, archive, text, and binary handlers.
+
+use crate::{handlers, model::PreviewData};
+use anyhow::{Context, Result, ensure};
+use glaza_platform::archive::{archive_format, list_archive_entries};
+use std::{
+    fs,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+pub(crate) fn is_cancelled(seq: u64, latest_seq: Option<&AtomicU64>) -> bool {
+    latest_seq.is_some_and(|cur| cur.load(Ordering::Relaxed) != seq)
+}
+
+/// Loads a preview payload for an absolute path, supporting cancellation via `seq` / `latest_seq`.
+pub async fn read_preview(
+    path_str: &str,
+    show_hidden: bool,
+    seq: u64,
+    latest_seq: Option<&AtomicU64>,
+) -> Result<PreviewData> {
+    if is_cancelled(seq, latest_seq) {
+        return Ok(PreviewData::Cancelled);
+    }
+
+    let path = Path::new(path_str);
+    ensure!(path.is_absolute(), "Preview path must be absolute");
+    let meta = fs::symlink_metadata(path)
+        .with_context(|| format!("Cannot inspect {}", path.display()))?;
+
+    let target_meta = if meta.file_type().is_symlink() {
+        match fs::metadata(path) {
+            Ok(m) => m,
+            Err(_) => {
+                return Ok(PreviewData::Empty {
+                    message: "Broken symbolic link".to_owned(),
+                });
+            }
+        }
+    } else {
+        meta
+    };
+
+    if target_meta.is_dir() {
+        return handlers::directory::read_directory_preview(path, show_hidden);
+    }
+
+    let total_bytes = target_meta.len();
+    if total_bytes == 0 {
+        return Ok(PreviewData::Empty {
+            message: "Empty file (0 B)".to_owned(),
+        });
+    }
+
+    if let Some(img_preview) =
+        handlers::image::read_image_preview(path, total_bytes, seq, latest_seq)
+    {
+        return Ok(img_preview);
+    }
+
+    if let Some(format) = archive_format(path)
+        && let Some((entries, truncated)) = list_archive_entries(path, format).await
+    {
+        return Ok(PreviewData::Archive {
+            format: format.to_owned(),
+            entries,
+            total_bytes,
+            truncated,
+        });
+    }
+
+    if is_cancelled(seq, latest_seq) {
+        return Ok(PreviewData::Cancelled);
+    }
+
+    if let Some(text_preview) = handlers::text::read_text_preview(path, total_bytes)? {
+        return Ok(text_preview);
+    }
+
+    handlers::binary::read_binary_metadata(path, path_str, total_bytes).await
+}

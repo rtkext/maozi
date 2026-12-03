@@ -1,0 +1,24 @@
+//! Platform-specific utilities for launching files, Quick Look, macOS app
+//! discovery, archive handling, filesystem metadata, and shell commands.
+
+pub mod archive;
+pub mod fs_meta;
+pub mod launch;
+pub mod macos_apps;
+pub mod quicklook;
+pub mod shell;
+
+pub use archive::{
+    archive_format, archive_stem, extract_archive, is_archive_path, list_archive_entries,
+    unique_dest_path,
+};
+pub use fs_meta::{
+    default_app_for_path, file_identity, format_system_time_meta, format_unix_perms,
+    home_directory, local_gmt_offset_secs, symlink_path, trash_directory,
+};
+pub use launch::{
+    open_shell_in_terminal, open_with_application, open_with_default, reveal_in_finder,
+};
+pub use macos_apps::list_applications_for_path;
+pub use quicklook::{QuickLookHandle, toggle_quick_look};
+pub use shell::{describe_file_with_tool, query_zoxide, run_shell_command};

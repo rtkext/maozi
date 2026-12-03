@@ -1,0 +1,104 @@
+# Glaza Architecture & Engineering Guide
+
+Native desktop GUI wrapper over Yazi (`eframe` / `egui`), structured as a **Cargo workspace** with strict dependency boundaries between domain/infrastructure crates and the application/UI shell.
+
+---
+
+## 1. Workspace Layout & Dependency Rule
+
+Dependencies flow strictly downward (acyclic DAG). Lower crates must never depend on `egui`, `eframe`, or upper orchestration layers:
+
+```text
+                  ┌──────────────────────────────────────┐
+                  │         glaza (root bin crate)       │  src/{main.rs, state/, app/, ui/}
+                  └───┬──────────┬──────────┬────────┬───┘
+                      │          │          │        │
+            ┌─────────▼──┐ ┌─────▼──────┐ ┌─▼──────┐ │
+            │glaza-keymap│ │glaza-theme │ │glaza-  │ │
+            └─────┬──────┘ └─────┬──────┘ │preview │ │
+                  │              │        └───┬────┘ │
+                  ▼              ▼            │      ▼
+            ┌─────────────────────────┐       │  ┌───────────┐
+            │   glaza-yazi-config     │       │  │glaza-yazi │
+            └─────────────────────────┘       │  └─────┬─────┘
+                                              ▼        ▼
+                                        ┌────────────────────┐
+                                        │   glaza-platform   │
+                                        └────────────────────┘
+```
+
+### Workspace Crates
+
+1. **`crates/glaza-platform`** — *OS, external binaries, archives, and FFI*
+   - Owns all `unsafe extern "C"` macOS FFI (`CoreFoundation` / `CoreServices`), `#[cfg(target_os = ...)]` branches, external CLI launchers (`open`, `xdg-open`, `osascript`, `qlmanage -p`, `zoxide`, `file`), archive format detection/listing/extraction (`zip`, `tar`, `7z`), and Unix file identity (`dev`/`ino`, `~/.Trash`).
+   - **Rule**: No UI types, no Yazi protocol knowledge. Any new OS-specific behavior or `unsafe` FFI belongs here behind a safe cross-platform function.
+
+2. **`crates/glaza-yazi-config`** — *Yazi configuration parser and Glaza TOML overlay*
+   - Parses `~/.config/yazi/` (`yazi.toml`, `keymap.toml`, `package.toml`, `plugins/*.yazi`, `init.lua`) and Glaza's additive TOML overlay (`~/.config/glaza/{config.toml, keymap.toml}`), renders runtime `yazi.toml`, resolves `[open]`/`[opener]` and `[plugin]` rules, parses Yazi `<C-...>` key tokens, and expands `%h`/`%s`/`%d`/`$@` placeholders.
+   - **Rule**: Pure `serde` + `toml` + directory inspection only; no process spawning, no UI dependencies.
+
+3. **`crates/glaza-yazi`** — *Yazi backend adapter, plugin bridge, filesystem mutations, and Undo engine*
+   - Manages the hidden PTY `Session` (mounting enabled Yazi plugins, `init.lua`, `package.toml`, and `glaza-bridge.yazi`), `ya exec` `Client`, Lua snapshot query (`src/snapshot.lua`) + plugin preview/spot bridge (`src/bridge.lua`), `Snapshot`/`Action` DTOs, direct disk `create`/`rename`/conflict checks, and the `UndoStack` (inode-matched Trash restore, rename rollback, copy/move undo).
+   - **Rule**: Communicates with OS utilities (e.g. archive extraction, `file_identity`, `trash_directory`, `symlink_path`) exclusively through `glaza-platform` — never import `glaza-preview` or `egui` here.
+
+4. **`crates/glaza-keymap`** — *Action catalog and chord keymap engine*
+   - Defines `ActionId`, `ACTION_DEFS`, `KeymapStore` (`YaziPlus` vs `StrictYazi`), multi-key chord prefix matching, Yazi `keymap.toml` base + `~/.config/glaza/keymap.toml` overlay persistence, and Yazi `keymap.toml` export.
+   - **Rule**: Zero `egui` or `tokio` dependencies. UI translates `egui::Event` into combo strings and feeds them to `KeymapStore`.
+
+5. **`crates/glaza-theme`** — *Color tokens, presets, and Yazi flavor/theme parser*
+   - Defines `RgbaColor`, `SyntaxPalette`, `GlazaTheme` (`kaku_oled`, `kaku_light`), Yazi `flavor.toml`/`theme.toml` resolution, `~/.config/glaza/theme.toml` overrides, and `ThemeManager`.
+   - **Rule**: Pure `RgbaColor` data and persistence; zero `egui`/`epaint` dependencies. Mapping to `egui::Color32` and font loading happen in `src/ui/theme_bridge.rs`.
+
+6. **`crates/glaza-preview`** — *Content previewers, metadata, search, and syntax tokenization*
+   - Async `read_preview` dispatcher with atomic sequence cancellation and modular handlers (`directory`, `image`, `text`, `binary`), `read_metadata` + SHA-256 (`sha256.rs`), `search_files` (`fd`/`rg` + Rust walk fallbacks), and `highlight` (`TokenKind` + byte-range spans).
+   - **Rule**: Zero `egui` dependencies. `highlight_line` emits `LineHighlight { display_text, spans }`; `egui::text::LayoutJob` construction lives in `src/ui/theme_bridge.rs`.
+
+---
+
+## 2. Root Application Structure (`src/`)
+
+The root binary crate `glaza` is divided into three clear layers:
+
+- **`src/main.rs`** — CLI argument parsing (`--cwd-file`, startup path), Tokio multi-thread runtime setup, and `eframe::run_native`.
+- **`src/state/`** — Pure state containers with no `egui` rendering or Tokio spawns:
+  - `mod.rs`: `AppEvent`, `NavInputState`, `ToastMessage`
+  - `pane.rs`: `PaneState`, `WorkspaceState`, `SplitMode`, `HistoryOp`
+  - `preview_cache.rs`: `PreviewState`, `CachedPreview`, `PreviewController` (bounded LRU cache)
+  - `tasks.rs`: `TaskRecord`, `TaskStatus`, `TaskRegistry`
+  - `modal.rs`: `ModalState`, `SearchMode`, `SettingsTab`, `SpotModalState`, `ContextTarget`
+- **`src/app/`** — Application orchestration, async runtime bridge, and input/command dispatch:
+  - `mod.rs`: `GlazaApp` composition, `eframe::App` entry point, theme/toast/quit helpers
+  - `events.rs`: `poll_events`, `apply_snapshot`
+  - `commands.rs`: `execute_action`, `execute_custom_yazi_runs`
+  - `yazi_bridge.rs`: `spawn_yazi`, tab synchronization, split operations, paste/copy/undo, shell tasks, Quick Look
+  - `preview_ctrl.rs`: debounce + async preview loading
+  - `input.rs`: `handle_keyboard` + `egui::Event` to combo normalization
+- **`src/ui/`** — Presentation layer (`eframe`/`egui` rendering):
+  - `theme_bridge.rs`: `UiTheme`, `apply_to_egui`, font loading, `highlight_to_layout_job`
+  - `format.rs` & `widgets.rs`: formatting helpers, `draw_pill`, `meta_row`, `paint_entry_icon`
+  - `topbar.rs`, `toolbar.rs`, `statusbar.rs`, `workspace.rs`, `pane.rs`, `preview_pane.rs`, `context_menu.rs`, `which_key.rs`
+  - `modals/`: split by modal domain (`mod.rs`, `file_ops.rs`, `search.rs`, `open_shell.rs`, `inspect.rs`, `settings.rs`)
+
+---
+
+## 3. Guidelines for Extending Glaza
+
+- **Adding a new preview type**: Implement a handler module under `crates/glaza-preview/src/handlers/`, extend `PreviewData` in `model.rs`, wire it in `loader.rs`, and add rendering in `src/ui/preview_pane.rs` (plus `src/ui/modals/inspect.rs` for Quick Look modal if applicable).
+- **Adding a new action / shortcut**: Add the variant and metadata to `ACTION_DEFS` in `crates/glaza-keymap/src/actions.rs`, map any Yazi `run` command in `crates/glaza-keymap/src/yazi_bridge.rs`, and handle execution in `src/app/commands.rs`.
+- **Adding a new modal**: Add state to `src/state/modal.rs`, route title/sizing in `src/ui/modals/mod.rs`, and place the modal renderer in the matching `src/ui/modals/*.rs` file (or a new file if unrelated).
+- **Adding OS-specific integrations**: Keep `#[cfg(target_os = ...)]` and external tool invocations inside `crates/glaza-platform`, exposing a small, documented safe API.
+- **Avoid giant files & cross-layer leaks**: Keep domain crates free of `egui`, keep UI files focused on rendering/interaction, and do not introduce dependencies not present in `Cargo.lock` without verifying offline/locked builds.
+
+---
+
+## 4. Verification Commands
+
+Run checks across the entire workspace:
+
+```sh
+cargo check --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+> Note: `glaza-yazi`'s live integration test (`session::tests::navigates_in_yazi_and_reaps_the_session`) spawns real `yazi`/`ya` binaries and requires Unix domain socket access outside restricted sandboxes.

@@ -1,0 +1,756 @@
+use super::GlazaApp;
+use crate::state::{
+    AppEvent, HistoryOp, ModalState, PreviewState, SearchMode, SettingsTab, SplitMode,
+    SpotModalState, TaskStatus,
+};
+use eframe::egui;
+use glaza_keymap::{ActionId, map_yazi_run_to_action};
+use glaza_platform::{is_archive_path, open_shell_in_terminal, query_zoxide};
+use glaza_preview::{guess_mime_for_path, read_metadata, search_files};
+use glaza_yazi::{Action, Entry, PluginBridgeRequest};
+use glaza_yazi_config::{expand_yazi_command, parse_yazi_shell_run, split_command_args};
+use std::{path::Path, sync::atomic::Ordering};
+
+impl GlazaApp {
+    /// Opens the Spot metadata modal for `entry`, asynchronously invoking any matching Yazi spotter plugin.
+    pub(crate) fn open_spot_modal(&mut self, entry: &Entry, ctx: &egui::Context) {
+        let meta = read_metadata(&entry.path, entry.perm.as_deref()).ok();
+        let mime = guess_mime_for_path(Path::new(&entry.path), entry.dir);
+        let spot_rule = self
+            .yazi_config
+            .matching_spotter_for(Path::new(&entry.path), entry.dir, mime)
+            .map(|r| r.run.clone());
+        let spot_loading = spot_rule.is_some() && self.client.is_some();
+        self.modal = Some(ModalState::Spot(Box::new(SpotModalState {
+            entry: entry.clone(),
+            meta,
+            plugin_name: None,
+            plugin_rows: Vec::new(),
+            plugin_lines: Vec::new(),
+            spot_loading,
+        })));
+        if let (Some(rule_run), Some(client)) = (spot_rule, self.client.clone()) {
+            let plugin_name = rule_run
+                .split_whitespace()
+                .next()
+                .unwrap_or(&rule_run)
+                .to_owned();
+            let path = entry.path.clone();
+            let tx = self.tx.clone();
+            let ctx_clone = ctx.clone();
+            self.runtime.spawn(async move {
+                let res = client
+                    .run_plugin_bridge(PluginBridgeRequest {
+                        mode: "spot",
+                        plugin_run: &rule_run,
+                        path: &path,
+                        mime,
+                        cols: 72,
+                        rows: 24,
+                        skip: 0,
+                    })
+                    .await
+                    .map_err(|e| format!("{e:#}"));
+                let _ = tx.send(AppEvent::SpotPluginLoaded {
+                    path,
+                    plugin: plugin_name,
+                    result: res,
+                });
+                ctx_clone.request_repaint();
+            });
+        }
+    }
+
+    /// Invoke an installed Yazi functional plugin (`M:entry`) via `ya exec plugin`.
+    pub(crate) fn run_yazi_plugin(
+        &mut self,
+        name: &str,
+        args: Vec<String>,
+        ctx: &egui::Context,
+    ) {
+        if !self.yazi_config.is_plugin_enabled(name) {
+            self.show_toast(
+                format!("Plugin '{name}' is disabled in Glaza settings"),
+                true,
+            );
+            return;
+        }
+        let pane_id = self.workspace.active_pane;
+        self.dispatch_pane(
+            pane_id,
+            Action::Plugin {
+                name: name.to_owned(),
+                args,
+            },
+            HistoryOp::None,
+            ctx,
+        );
+    }
+
+    /// Invoke a custom Lua command registered via `_G.glaza.register_command`.
+    pub(crate) fn run_lua_command(
+        &mut self,
+        name: &str,
+        args: Vec<String>,
+        ctx: &egui::Context,
+    ) {
+        let pane_id = self.workspace.active_pane;
+        self.dispatch_pane(
+            pane_id,
+            Action::LuaCommand {
+                name: name.to_owned(),
+                args,
+            },
+            HistoryOp::None,
+            ctx,
+        );
+    }
+
+    /// Execute a sequence of custom Yazi `run` strings bound in `keymap.toml`.
+    pub(crate) fn execute_custom_yazi_runs(&mut self, runs: &[String], ctx: &egui::Context) {
+        for raw in runs {
+            let cmd = raw.trim();
+            if cmd.is_empty() || cmd == "noop" {
+                continue;
+            }
+            if let Some(act) = map_yazi_run_to_action(&[cmd.to_owned()]) {
+                self.execute_action(act, ctx);
+                continue;
+            }
+            let pane_id = self.workspace.active_pane;
+            let tokens = split_command_args(cmd);
+            let Some(head) = tokens.first().map(String::as_str) else {
+                continue;
+            };
+            let rest: Vec<&str> = tokens.iter().skip(1).map(String::as_str).collect();
+            match head {
+                "glaza:lua" => {
+                    if let Some(cmd_name) = rest.first() {
+                        let args = rest.iter().skip(1).map(|s| (*s).to_owned()).collect();
+                        self.run_lua_command(cmd_name, args, ctx);
+                    }
+                }
+                "plugin" => {
+                    if let Some(plugin_name) = rest.first() {
+                        let args = rest.iter().skip(1).map(|s| (*s).to_owned()).collect();
+                        self.run_yazi_plugin(plugin_name, args, ctx);
+                    }
+                }
+                "cd" => {
+                    if let Some(arg) = rest.iter().find(|a| !a.starts_with('-')) {
+                        let target = self.expand_home_path(arg);
+                        self.browse_pane(pane_id, Some(target), HistoryOp::Push, ctx);
+                    }
+                }
+                "linemode" => {
+                    if let Some(mode) = rest.first() {
+                        self.dispatch_pane(
+                            pane_id,
+                            Action::Linemode {
+                                mode: (*mode).to_owned(),
+                            },
+                            HistoryOp::None,
+                            ctx,
+                        );
+                    }
+                }
+                "sort" => {
+                    if let Some(by) = rest.first() {
+                        let rev = rest.contains(&"--reverse") || rest.contains(&"--reverse=yes");
+                        self.apply_sort(by, rev, ctx);
+                    }
+                }
+                "hidden" => {
+                    let mode = rest.first().map(|s| (*s).to_owned());
+                    self.dispatch_pane(pane_id, Action::Hidden { mode }, HistoryOp::None, ctx);
+                }
+                "tab_switch" => {
+                    if let Some(Ok(idx)) = rest.first().map(|s| s.parse::<usize>()) {
+                        let tabs_len = self.workspace.panes[pane_id]
+                            .snapshot
+                            .as_ref()
+                            .map_or(0, |s| s.tabs.len());
+                        if idx < tabs_len {
+                            self.workspace.panes[pane_id].tab_index = idx;
+                            self.dispatch_pane(
+                                pane_id,
+                                Action::TabSwitch { index: idx },
+                                HistoryOp::None,
+                                ctx,
+                            );
+                        }
+                    }
+                }
+                "shell" => {
+                    if let Some((script, block)) = parse_yazi_shell_run(cmd) {
+                        let cwd = self.workspace.panes[pane_id]
+                            .snapshot
+                            .as_ref()
+                            .map(|s| s.cwd.clone())
+                            .unwrap_or_else(|| "/".to_owned());
+                        let hovered = self.workspace.panes[pane_id]
+                            .hovered_entry()
+                            .map(|e| e.path.clone());
+                        let selected = self.workspace.affected_targets(pane_id);
+                        let expanded =
+                            expand_yazi_command(&script, hovered.as_deref(), &selected, &cwd);
+                        let needs_tty = block
+                            && ["fzf", "trash-restore", "vim", "nvim", "vi", "nano", "less", "htop", "btop"]
+                                .iter()
+                                .any(|tool| expanded.contains(tool));
+                        if needs_tty {
+                            if let Err(e) = open_shell_in_terminal(&expanded, Path::new(&cwd)) {
+                                self.show_toast(format!("{e:#}"), true);
+                            }
+                        } else if block {
+                            self.modal = Some(ModalState::Shell {
+                                cmd: expanded.clone(),
+                                interactive: true,
+                                running: true,
+                                exit_code: None,
+                                output: None,
+                                focus_requested: false,
+                            });
+                            self.spawn_shell_task(expanded, true, ctx);
+                        } else {
+                            self.spawn_shell_task(expanded, false, ctx);
+                        }
+                    }
+                }
+                _ => {
+                    self.dispatch_pane(pane_id, Action::YaziExec { args: tokens }, HistoryOp::None, ctx);
+                }
+            }
+        }
+    }
+
+    /// Execute a built-in Glaza `ActionId` on the active pane or global UI state.
+    pub(crate) fn execute_action(&mut self, action_id: ActionId, ctx: &egui::Context) {
+        let pane_id = self.workspace.active_pane;
+        match action_id {
+            ActionId::CursorDown => self.move_visible_by(1, ctx),
+            ActionId::CursorUp => self.move_visible_by(-1, ctx),
+            ActionId::HalfPageUp => self.move_visible_by(-12, ctx),
+            ActionId::HalfPageDown => self.move_visible_by(12, ctx),
+            ActionId::Leave => {
+                if self.workspace.panes[pane_id]
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.parent.is_some())
+                {
+                    self.dispatch_pane(pane_id, Action::Leave, HistoryOp::Push, ctx);
+                }
+            }
+            ActionId::EnterOrOpen => self.open_hovered_or_selected(pane_id, ctx),
+            ActionId::EnterDir => {
+                if let Some(entry) = self.workspace.panes[pane_id].hovered_entry().cloned() {
+                    if entry.dir {
+                        self.browse_pane(pane_id, Some(entry.path), HistoryOp::Push, ctx);
+                    } else if is_archive_path(Path::new(&entry.path)) {
+                        self.show_toast(format!("Extracting {}…", entry.name), false);
+                        self.dispatch_pane(
+                            pane_id,
+                            Action::Extract { path: entry.path },
+                            HistoryOp::None,
+                            ctx,
+                        );
+                    }
+                }
+            }
+            ActionId::OpenSelected => self.open_hovered_or_selected(pane_id, ctx),
+            ActionId::OpenInteractive => {
+                if let Some(entry) = self.workspace.panes[pane_id].hovered_entry().cloned() {
+                    self.open_with_modal(&entry);
+                }
+            }
+            ActionId::Top => {
+                if let Some((first_idx, _)) = self.workspace.panes[pane_id].visible_entries().first()
+                {
+                    let idx = *first_idx;
+                    self.move_cursor_to(pane_id, idx, ctx);
+                }
+            }
+            ActionId::Bottom => {
+                if let Some((last_idx, _)) = self.workspace.panes[pane_id].visible_entries().last()
+                {
+                    let idx = *last_idx;
+                    self.move_cursor_to(pane_id, idx, ctx);
+                }
+            }
+            ActionId::HistoryBack => {
+                if let Some(target) = self.workspace.panes[pane_id].history_back.pop() {
+                    if let Some(cur) = self.workspace.panes[pane_id]
+                        .snapshot
+                        .as_ref()
+                        .map(|s| s.cwd.clone())
+                    {
+                        self.workspace.panes[pane_id].history_forward.push(cur);
+                    }
+                    self.browse_pane(pane_id, Some(target), HistoryOp::None, ctx);
+                }
+            }
+            ActionId::HistoryForward => {
+                if let Some(target) = self.workspace.panes[pane_id].history_forward.pop() {
+                    if let Some(cur) = self.workspace.panes[pane_id]
+                        .snapshot
+                        .as_ref()
+                        .map(|s| s.cwd.clone())
+                    {
+                        self.workspace.panes[pane_id].history_back.push(cur);
+                    }
+                    self.browse_pane(pane_id, Some(target), HistoryOp::None, ctx);
+                }
+            }
+            ActionId::GoHome => {
+                if let Some(home) = self.home_dir.clone() {
+                    self.browse_pane(pane_id, Some(home), HistoryOp::Push, ctx);
+                }
+            }
+            ActionId::GoConfig => {
+                let target = self.expand_home_path("~/.config");
+                if Path::new(&target).is_dir() {
+                    self.browse_pane(pane_id, Some(target), HistoryOp::Push, ctx);
+                }
+            }
+            ActionId::GoDownloads => {
+                let target = self.expand_home_path("~/Downloads");
+                if Path::new(&target).is_dir() {
+                    self.browse_pane(pane_id, Some(target), HistoryOp::Push, ctx);
+                }
+            }
+            ActionId::GoRoot => {
+                self.browse_pane(pane_id, Some("/".to_owned()), HistoryOp::Push, ctx);
+            }
+            ActionId::EditPath => {
+                if let Some(cwd) = self.workspace.panes[pane_id]
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.cwd.clone())
+                {
+                    self.nav_input.path_input = cwd;
+                    self.nav_input.editing_path = true;
+                    self.nav_input.request_path_focus = true;
+                }
+            }
+            ActionId::QuickLook => self.trigger_quick_look(ctx),
+            ActionId::PreviewDown => self.preview.scroll_delta += 140.0,
+            ActionId::PreviewUp => self.preview.scroll_delta -= 140.0,
+            ActionId::SelectToggle => {
+                self.dispatch_pane(pane_id, Action::Toggle { state: None }, HistoryOp::None, ctx);
+                self.move_visible_by(1, ctx);
+            }
+            ActionId::VisualMode => {
+                let pane = &mut self.workspace.panes[pane_id];
+                if pane.visual_anchor.is_some() {
+                    pane.visual_anchor = None;
+                    self.show_toast("Visual selection kept", false);
+                } else if let Some(snap) = &mut pane.snapshot
+                    && !snap.files.is_empty()
+                {
+                    let cur = snap.cursor.min(snap.files.len() - 1);
+                    pane.visual_anchor = Some(cur);
+                    let path = snap.files[cur].path.clone();
+                    if !snap.selected.contains(&path) {
+                        snap.selected.push(path);
+                    }
+                    self.dispatch_pane(
+                        pane_id,
+                        Action::Toggle {
+                            state: Some("on".into()),
+                        },
+                        HistoryOp::None,
+                        ctx,
+                    );
+                    self.show_toast("VISUAL mode (Esc or v to exit)", false);
+                }
+            }
+            ActionId::DeselectAll => {
+                self.workspace.panes[pane_id].visual_anchor = None;
+                self.dispatch_pane(pane_id, Action::ClearSelect, HistoryOp::None, ctx);
+            }
+            ActionId::SelectAll => {
+                self.workspace.panes[pane_id].visual_anchor = None;
+                self.dispatch_pane(
+                    pane_id,
+                    Action::ToggleAll {
+                        state: Some("on".into()),
+                    },
+                    HistoryOp::None,
+                    ctx,
+                );
+            }
+            ActionId::SelectInvert => {
+                self.workspace.panes[pane_id].visual_anchor = None;
+                self.dispatch_pane(
+                    pane_id,
+                    Action::ToggleAll { state: None },
+                    HistoryOp::None,
+                    ctx,
+                );
+            }
+            ActionId::Yank => {
+                self.workspace.panes[pane_id].visual_anchor = None;
+                self.dispatch_pane(pane_id, Action::Yank { cut: false }, HistoryOp::None, ctx);
+                self.show_toast("Yanked to clipboard", false);
+            }
+            ActionId::Cut => {
+                self.workspace.panes[pane_id].visual_anchor = None;
+                self.dispatch_pane(pane_id, Action::Yank { cut: true }, HistoryOp::None, ctx);
+                self.show_toast("Marked for cut", false);
+            }
+            ActionId::Unyank => {
+                self.dispatch_pane(pane_id, Action::Unyank, HistoryOp::None, ctx);
+                self.show_toast("Cleared yank", false);
+            }
+            ActionId::Paste => self.perform_paste(false, ctx),
+            ActionId::PasteForce => self.perform_paste(true, ctx),
+            ActionId::Create => {
+                self.modal = Some(ModalState::Create {
+                    input: String::new(),
+                    focus_requested: true,
+                });
+            }
+            ActionId::Rename => {
+                if let Some(snap) = &self.workspace.panes[pane_id].snapshot
+                    && snap.selected.len() > 1
+                {
+                    let items = snap
+                        .selected
+                        .iter()
+                        .map(|p| {
+                            let name = Path::new(p)
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or(p)
+                                .to_owned();
+                            (p.clone(), name.clone(), name)
+                        })
+                        .collect();
+                    self.modal = Some(ModalState::BulkRename {
+                        items,
+                        focus_requested: true,
+                    });
+                } else if let Some(entry) = self.workspace.panes[pane_id].hovered_entry().cloned() {
+                    self.modal = Some(ModalState::Rename {
+                        from: entry.path,
+                        orig_name: entry.name.clone(),
+                        is_dir: entry.dir,
+                        input: entry.name,
+                        focus_requested: true,
+                    });
+                }
+            }
+            ActionId::Trash => {
+                // Instant Trash without confirmation; undoable with Cmd+Z.
+                self.workspace.panes[pane_id].visual_anchor = None;
+                let count = self.workspace.affected_targets(pane_id).len();
+                if count > 0 {
+                    self.tasks
+                        .record(format!("Trash {count} item(s)"), TaskStatus::Done, None);
+                    self.dispatch_pane(
+                        pane_id,
+                        Action::Remove { permanently: false },
+                        HistoryOp::None,
+                        ctx,
+                    );
+                }
+            }
+            ActionId::DeletePermanent => {
+                self.workspace.panes[pane_id].visual_anchor = None;
+                let targets = self.workspace.affected_targets(pane_id);
+                if !targets.is_empty() {
+                    self.modal = Some(ModalState::DeletePermanent { targets });
+                }
+            }
+            ActionId::Undo => self.perform_undo(ctx),
+            ActionId::CopyPath => {
+                if let Some(entry) = self.workspace.panes[pane_id].hovered_entry() {
+                    ctx.copy_text(entry.path.clone());
+                    self.show_toast("Copied path", false);
+                }
+            }
+            ActionId::CopyDir => {
+                if let Some(snap) = &self.workspace.panes[pane_id].snapshot {
+                    ctx.copy_text(snap.cwd.clone());
+                    self.show_toast("Copied parent directory", false);
+                }
+            }
+            ActionId::CopyName => {
+                if let Some(entry) = self.workspace.panes[pane_id].hovered_entry() {
+                    ctx.copy_text(entry.name.clone());
+                    self.show_toast("Copied filename", false);
+                }
+            }
+            ActionId::CopyNameNoExt => {
+                if let Some(entry) = self.workspace.panes[pane_id].hovered_entry() {
+                    let stem = if entry.dir {
+                        entry.name.as_str()
+                    } else {
+                        Path::new(&entry.name)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(entry.name.as_str())
+                    };
+                    ctx.copy_text(stem.to_owned());
+                    self.show_toast("Copied name without extension", false);
+                }
+            }
+            ActionId::ToggleHidden => {
+                self.dispatch_pane(
+                    pane_id,
+                    Action::Hidden {
+                        mode: Some("toggle".into()),
+                    },
+                    HistoryOp::None,
+                    ctx,
+                );
+            }
+            ActionId::FindNext => {
+                self.modal = Some(ModalState::Find {
+                    query: self.nav_input.last_find_query.clone(),
+                    previous: false,
+                    focus_requested: true,
+                });
+            }
+            ActionId::FindPrev => {
+                self.modal = Some(ModalState::Find {
+                    query: self.nav_input.last_find_query.clone(),
+                    previous: true,
+                    focus_requested: true,
+                });
+            }
+            ActionId::FindNextMatch => {
+                let q = self.nav_input.last_find_query.clone();
+                let prev = self.nav_input.last_find_prev;
+                self.jump_to_find_match(&q, prev, true, ctx);
+            }
+            ActionId::FindPrevMatch => {
+                let q = self.nav_input.last_find_query.clone();
+                let prev = !self.nav_input.last_find_prev;
+                self.jump_to_find_match(&q, prev, true, ctx);
+            }
+            ActionId::Filter => {
+                self.nav_input.request_filter_focus = true;
+            }
+            ActionId::Search => {
+                self.modal = Some(ModalState::Search {
+                    query: String::new(),
+                    mode: SearchMode::Name,
+                    searching: false,
+                    results: Vec::new(),
+                    error: None,
+                    seq: 0,
+                    focus_requested: true,
+                });
+            }
+            ActionId::SearchContent => {
+                self.modal = Some(ModalState::Search {
+                    query: String::new(),
+                    mode: SearchMode::Content,
+                    searching: false,
+                    results: Vec::new(),
+                    error: None,
+                    seq: 0,
+                    focus_requested: true,
+                });
+            }
+            ActionId::Zoxide => {
+                self.modal = Some(ModalState::Zoxide {
+                    filter: String::new(),
+                    entries: Vec::new(),
+                    loading: true,
+                    error: None,
+                    selected_idx: 0,
+                    focus_requested: true,
+                });
+                let tx = self.tx.clone();
+                let ctx_clone = ctx.clone();
+                self.runtime.spawn(async move {
+                    let res = query_zoxide().await.map_err(|e| format!("{e:#}"));
+                    let _ = tx.send(AppEvent::ZoxideLoaded { result: res });
+                    ctx_clone.request_repaint();
+                });
+            }
+            ActionId::Fzf => {
+                let Some(snap) = &self.workspace.panes[pane_id].snapshot else {
+                    return;
+                };
+                let dir = snap.cwd.clone();
+                let show_hidden = snap.pref.show_hidden;
+                self.modal = Some(ModalState::Fzf {
+                    query: String::new(),
+                    entries: Vec::new(),
+                    loading: true,
+                    error: None,
+                    selected_idx: 0,
+                    focus_requested: true,
+                });
+                let tx = self.tx.clone();
+                let ctx_clone = ctx.clone();
+                self.runtime.spawn(async move {
+                    let res = search_files(&dir, "", "name", show_hidden)
+                        .await
+                        .map_err(|e| format!("{e:#}"));
+                    let _ = tx.send(AppEvent::FzfLoaded { result: res });
+                    ctx_clone.request_repaint();
+                });
+            }
+            ActionId::SortMtime => self.apply_sort("mtime", false, ctx),
+            ActionId::SortMtimeRev => self.apply_sort("mtime", true, ctx),
+            ActionId::SortBtime => self.apply_sort("btime", false, ctx),
+            ActionId::SortBtimeRev => self.apply_sort("btime", true, ctx),
+            ActionId::SortExt => self.apply_sort("extension", false, ctx),
+            ActionId::SortExtRev => self.apply_sort("extension", true, ctx),
+            ActionId::SortAlpha => self.apply_sort("alphabetical", false, ctx),
+            ActionId::SortAlphaRev => self.apply_sort("alphabetical", true, ctx),
+            ActionId::SortNatural => self.apply_sort("natural", false, ctx),
+            ActionId::SortNaturalRev => self.apply_sort("natural", true, ctx),
+            ActionId::SortSize => self.apply_sort("size", false, ctx),
+            ActionId::SortSizeRev => self.apply_sort("size", true, ctx),
+            ActionId::LinemodeSize => self.set_linemode("size", ctx),
+            ActionId::LinemodePerms => self.set_linemode("permissions", ctx),
+            ActionId::LinemodeBtime => self.set_linemode("btime", ctx),
+            ActionId::LinemodeMtime => self.set_linemode("mtime", ctx),
+            ActionId::LinemodeOwner => self.set_linemode("owner", ctx),
+            ActionId::LinemodeNone => self.set_linemode("none", ctx),
+            ActionId::Refresh => {
+                self.dispatch_pane(pane_id, Action::Refresh, HistoryOp::None, ctx);
+            }
+            ActionId::ShellBg => {
+                self.modal = Some(ModalState::Shell {
+                    cmd: String::new(),
+                    interactive: false,
+                    running: false,
+                    exit_code: None,
+                    output: None,
+                    focus_requested: true,
+                });
+            }
+            ActionId::ShellInteractive => {
+                self.modal = Some(ModalState::Shell {
+                    cmd: String::new(),
+                    interactive: true,
+                    running: false,
+                    exit_code: None,
+                    output: None,
+                    focus_requested: true,
+                });
+            }
+            ActionId::TabNew => {
+                self.dispatch_pane(
+                    pane_id,
+                    Action::TabCreate { path: None },
+                    HistoryOp::None,
+                    ctx,
+                );
+            }
+            ActionId::TabClose => {
+                let tabs_len = self.workspace.panes[pane_id]
+                    .snapshot
+                    .as_ref()
+                    .map_or(0, |s| s.tabs.len());
+                if tabs_len > 1 {
+                    let idx = self.workspace.panes[pane_id].tab_index;
+                    self.close_tab(pane_id, idx, ctx);
+                }
+            }
+            ActionId::TabPrev => {
+                let tabs_len = self.workspace.panes[pane_id]
+                    .snapshot
+                    .as_ref()
+                    .map_or(0, |s| s.tabs.len());
+                if tabs_len > 1 {
+                    let next = (self.workspace.panes[pane_id].tab_index + tabs_len - 1) % tabs_len;
+                    self.workspace.panes[pane_id].tab_index = next;
+                    self.dispatch_pane(
+                        pane_id,
+                        Action::TabSwitch { index: next },
+                        HistoryOp::None,
+                        ctx,
+                    );
+                }
+            }
+            ActionId::TabNext => {
+                let tabs_len = self.workspace.panes[pane_id]
+                    .snapshot
+                    .as_ref()
+                    .map_or(0, |s| s.tabs.len());
+                if tabs_len > 1 {
+                    let next = (self.workspace.panes[pane_id].tab_index + 1) % tabs_len;
+                    self.workspace.panes[pane_id].tab_index = next;
+                    self.dispatch_pane(
+                        pane_id,
+                        Action::TabSwitch { index: next },
+                        HistoryOp::None,
+                        ctx,
+                    );
+                }
+            }
+            ActionId::SplitToggle => self.toggle_split(ctx),
+            ActionId::SplitOrientation => self.toggle_split_orientation(ctx),
+            ActionId::SplitFocus => {
+                if self.workspace.split_mode != SplitMode::Single {
+                    let next = self.workspace.inactive_pane_idx();
+                    self.focus_pane(next, ctx);
+                }
+            }
+            ActionId::TogglePreview => {
+                self.preview.show_preview = !self.preview.show_preview;
+                if self.preview.show_preview {
+                    self.schedule_shared_preview(0, ctx);
+                } else {
+                    self.preview.seq += 1;
+                    self.preview
+                        .latest_seq
+                        .store(self.preview.seq, Ordering::Relaxed);
+                    self.preview.state = PreviewState::Idle;
+                }
+            }
+            ActionId::CopyToOtherPane => self.copy_to_other_pane(false, ctx),
+            ActionId::Spot => {
+                if let Some(entry) = self.workspace.panes[pane_id].hovered_entry().cloned() {
+                    self.open_spot_modal(&entry, ctx);
+                }
+            }
+            ActionId::TasksShow => {
+                self.modal = Some(ModalState::Tasks);
+            }
+            ActionId::Escape => {
+                if self.workspace.panes[pane_id]
+                    .visual_anchor
+                    .take()
+                    .is_some()
+                {
+                    self.show_toast("Exited VISUAL mode", false);
+                } else if !self.workspace.panes[pane_id].filter.is_empty() {
+                    self.workspace.panes[pane_id].filter.clear();
+                } else if self.workspace.panes[pane_id]
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| !s.selected.is_empty())
+                {
+                    self.dispatch_pane(pane_id, Action::ClearSelect, HistoryOp::None, ctx);
+                } else if self.workspace.panes[pane_id]
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| !s.yanked.paths.is_empty())
+                {
+                    self.dispatch_pane(pane_id, Action::Unyank, HistoryOp::None, ctx);
+                }
+            }
+            ActionId::Help => {
+                self.modal = Some(ModalState::Settings {
+                    tab: SettingsTab::General,
+                    filter: String::new(),
+                    capturing: None,
+                    recorded: Vec::new(),
+                    editor: None,
+                    plugin_args: String::new(),
+                    write_to_yazi: false,
+                });
+            }
+            ActionId::Quit => self.quit_app(true, ctx),
+            ActionId::QuitNoCwd => self.quit_app(false, ctx),
+        }
+    }
+}

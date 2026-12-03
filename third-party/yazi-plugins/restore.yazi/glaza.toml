@@ -1,0 +1,4 @@
+description = "Finder-style Undo for trash-cli (restores trashed files LIFO with cross-dir confirmation)"
+default_key_on = "R"
+default_key_run = "plugin restore"
+default_key_desc = "Restore last trashed file"
