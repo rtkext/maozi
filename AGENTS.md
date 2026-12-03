@@ -102,3 +102,13 @@ cargo test --workspace --locked
 ```
 
 > Note: `glaza-yazi`'s live integration test (`session::tests::navigates_in_yazi_and_reaps_the_session`) spawns real `yazi`/`ya` binaries and requires Unix domain socket access outside restricted sandboxes.
+
+
+## 5. Version Control
+
+Every change must be recorded (committed).
+
+Example of a commit message: feat|bug|docs(component): Description of changes.
+Example: feat(plugin-support): Expanded the plugin system.
+
+Each commit should be atomic and small in scope: totaling around 300–400 lines of code.
