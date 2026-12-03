@@ -1,7 +1,7 @@
 use super::GlazaApp;
 use crate::state::{
-    AppEvent, HistoryOp, ModalState, PreviewState, SearchMode, SettingsTab, SplitMode,
-    SpotModalState, TaskStatus,
+    AppEvent, CustomRuleDraft, HistoryOp, ModalState, PreviewState, SearchMode, SettingsTab,
+    SplitMode, SpotModalState, TaskStatus,
 };
 use eframe::egui;
 use glaza_keymap::{ActionId, map_yazi_run_to_action};
@@ -124,6 +124,9 @@ impl GlazaApp {
             };
             let rest: Vec<&str> = tokens.iter().skip(1).map(String::as_str).collect();
             match head {
+                "glaza:system_quick_look" => {
+                    self.trigger_system_quick_look();
+                }
                 "glaza:lua" => {
                     if let Some(cmd_name) = rest.first() {
                         let args = rest.iter().skip(1).map(|s| (*s).to_owned()).collect();
@@ -183,6 +186,13 @@ impl GlazaApp {
                 }
                 "shell" => {
                     if let Some((script, block)) = parse_yazi_shell_run(cmd) {
+                        if split_command_args(&script)
+                            .first()
+                            .is_some_and(|bin| bin == "qlmanage")
+                        {
+                            self.trigger_system_quick_look();
+                            continue;
+                        }
                         let cwd = self.workspace.panes[pane_id]
                             .snapshot
                             .as_ref()
@@ -747,6 +757,7 @@ impl GlazaApp {
                     editor: None,
                     plugin_args: String::new(),
                     write_to_yazi: false,
+                    custom_rule: CustomRuleDraft::default(),
                 });
             }
             ActionId::Quit => self.quit_app(true, ctx),

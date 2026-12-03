@@ -36,7 +36,7 @@ pub(crate) struct GlazaApp {
     pub(crate) rx: Receiver<AppEvent>,
     pub(crate) session: Option<Session>,
     pub(crate) client: Option<Client>,
-    pub(crate) quicklook: Arc<Mutex<Option<QuickLookHandle>>>,
+    pub(crate) system_quicklook: Arc<Mutex<Option<QuickLookHandle>>>,
     pub(crate) home_dir: Option<String>,
     pub(crate) cwd_file: Option<PathBuf>,
     pub(crate) yazi_base_config: YaziConfig,
@@ -61,7 +61,7 @@ pub(crate) struct GlazaApp {
 
 impl Drop for GlazaApp {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.quicklook.lock() {
+        if let Ok(mut guard) = self.system_quicklook.lock() {
             guard.take();
         }
         self.session.take();
@@ -77,19 +77,16 @@ impl GlazaApp {
     ) -> Self {
         let yazi_base_config = YaziConfig::load_from_env();
         let glaza_config = GlazaConfig::load_from_env();
-        let yazi_config = yazi_base_config.merged_with_glaza(&glaza_config);
-
-        let theme_mgr = ThemeManager::load_with_config(&glaza_config);
-        apply_to_egui(&theme_mgr.theme, &cc.egui_ctx, true);
-        let ui_theme = UiTheme::from(&theme_mgr.theme);
-
-        let (stage_ratio, parent_ratio) = compute_workspace_ratios(yazi_config.mgr.ratio);
-
-        let (tx, rx) = mpsc::channel();
-        let home_dir = home_directory();
+        let app = Self::from_loaded(
+            &cc.egui_ctx,
+            runtime.clone(),
+            cwd_file,
+            yazi_base_config,
+            glaza_config.clone(),
+        );
         let ctx_clone = cc.egui_ctx.clone();
-        let tx_start = tx.clone();
-        let cfg_for_session = yazi_config.clone();
+        let tx_start = app.tx.clone();
+        let cfg_for_session = app.yazi_config.clone();
 
         runtime.spawn(async move {
             let res = start_dir
@@ -98,6 +95,27 @@ impl GlazaApp {
             let _ = tx_start.send(AppEvent::SessionStarted { result: res });
             ctx_clone.request_repaint();
         });
+
+        app
+    }
+
+    pub(crate) fn from_loaded(
+        ctx: &egui::Context,
+        runtime: Arc<tokio::runtime::Runtime>,
+        cwd_file: Option<PathBuf>,
+        yazi_base_config: YaziConfig,
+        glaza_config: GlazaConfig,
+    ) -> Self {
+        let yazi_config = yazi_base_config.merged_with_glaza(&glaza_config);
+
+        let theme_mgr = ThemeManager::load_with_config(&glaza_config);
+        apply_to_egui(&theme_mgr.theme, ctx, true);
+        let ui_theme = UiTheme::from(&theme_mgr.theme);
+
+        let (stage_ratio, parent_ratio) = compute_workspace_ratios(yazi_config.mgr.ratio);
+
+        let (tx, rx) = mpsc::channel();
+        let home_dir = home_directory();
 
         let keymap = KeymapStore::load(&yazi_base_config, &glaza_config);
         let mut preview = PreviewController::default();
@@ -112,7 +130,7 @@ impl GlazaApp {
             rx,
             session: None,
             client: None,
-            quicklook: Arc::new(Mutex::new(None)),
+            system_quicklook: Arc::new(Mutex::new(None)),
             home_dir,
             cwd_file,
             yazi_base_config,
@@ -184,7 +202,10 @@ impl GlazaApp {
             self.show_toast(err, true);
             return;
         }
-        self.yazi_base_config = YaziConfig::load_from_env();
+        self.yazi_base_config = match &self.yazi_base_config.config_dir {
+            Some(dir) => YaziConfig::load_from_dir(dir),
+            None => YaziConfig::load_from_env(),
+        };
         self.yazi_config = self.yazi_base_config.merged_with_glaza(&self.glaza_config);
         let (stage_ratio, parent_ratio) = compute_workspace_ratios(self.yazi_config.mgr.ratio);
         self.workspace.stage_ratio = stage_ratio;
@@ -193,8 +214,14 @@ impl GlazaApp {
     }
 
     pub(crate) fn reload_all_configs(&mut self, ctx: &egui::Context) {
-        self.yazi_base_config = YaziConfig::load_from_env();
-        self.glaza_config = GlazaConfig::load_from_env();
+        self.yazi_base_config = match &self.yazi_base_config.config_dir {
+            Some(dir) => YaziConfig::load_from_dir(dir),
+            None => YaziConfig::load_from_env(),
+        };
+        self.glaza_config = match &self.glaza_config.config_dir {
+            Some(dir) => GlazaConfig::load_from_dir(dir),
+            None => GlazaConfig::load_from_env(),
+        };
         self.yazi_config = self.yazi_base_config.merged_with_glaza(&self.glaza_config);
         self.keymap.reload(&self.yazi_base_config, &self.glaza_config);
         self.reload_theme(ctx);

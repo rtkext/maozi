@@ -244,6 +244,51 @@ impl GlazaApp {
                         }
                     }
                 }
+                AppEvent::QuickLookLoaded {
+                    path,
+                    fallback_bytes,
+                    result,
+                } => {
+                    if let Some(ModalState::QuickLook(ql)) = &mut self.modal
+                        && ql.path == path
+                    {
+                        match *result {
+                            Ok(mut data) => {
+                                let texture = match &mut data {
+                                    PreviewData::Image {
+                                        tex_width,
+                                        tex_height,
+                                        rgba,
+                                        ..
+                                    } if !rgba.is_empty() => {
+                                        let img = ColorImage::from_rgba_unmultiplied(
+                                            [*tex_width, *tex_height],
+                                            rgba,
+                                        );
+                                        *rgba = Vec::new();
+                                        rgba.shrink_to_fit();
+                                        Some(ctx.load_texture(
+                                            format!("ql:{path}"),
+                                            img,
+                                            TextureOptions::LINEAR,
+                                        ))
+                                    }
+                                    _ => None,
+                                };
+                                ql.apply_preview(data, texture, fallback_bytes);
+                            }
+                            Err(err) => {
+                                ql.apply_preview(
+                                    PreviewData::Empty {
+                                        message: format!("Quick Look error: {err}"),
+                                    },
+                                    None,
+                                    fallback_bytes,
+                                );
+                            }
+                        }
+                    }
+                }
                 AppEvent::Toast { text, is_error } => {
                     self.show_toast(text, is_error);
                 }

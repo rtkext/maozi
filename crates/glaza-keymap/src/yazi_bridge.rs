@@ -184,6 +184,7 @@ pub fn map_yazi_run_to_action(runs: &[String]) -> Option<ActionId> {
                 Some(ActionId::Quit)
             }
         }
+        "glaza:quick_look" => Some(ActionId::QuickLook),
         "glaza:toggle_preview" => Some(ActionId::TogglePreview),
         "glaza:undo" => Some(ActionId::Undo),
         "glaza:split_toggle" => Some(ActionId::SplitToggle),

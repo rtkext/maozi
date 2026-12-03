@@ -1,16 +1,20 @@
 use super::GlazaApp;
-use crate::state::{AppEvent, HistoryOp, ModalState, SplitMode, TaskStatus};
-use eframe::egui::{self, ColorImage, TextureOptions};
+use crate::state::{
+    AppEvent, HistoryOp, ModalState, PreviewState, QuickLookState, SplitMode, TaskStatus,
+};
+use eframe::egui;
 use glaza_platform::{
     is_archive_path, list_applications_for_path, open_with_default, run_shell_command,
     toggle_quick_look,
 };
-use glaza_preview::{PreviewData, read_preview};
+use glaza_preview::read_preview;
 use glaza_yazi::{Action, Client, Entry, Snapshot, find_paste_conflicts};
 use glaza_yazi_config::expand_yazi_command;
 use std::{
+    fs,
     future::Future,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 impl GlazaApp {
@@ -769,58 +773,159 @@ impl GlazaApp {
         });
     }
 
-    /// Toggle Quick Look (native on macOS, built-in preview modal fallback elsewhere) for the hovered entry.
-    pub(crate) fn trigger_quick_look(&mut self, ctx: &egui::Context) {
+    /// Toggle macOS system Quick Look (`qlmanage -p`) when explicitly invoked via a custom rule.
+    pub(crate) fn trigger_system_quick_look(&mut self) {
         let Some(entry) = self.workspace.active_pane().hovered_entry().cloned() else {
             return;
         };
-        match toggle_quick_look(&self.quicklook, &entry.path) {
-            Ok("opened") => self.show_toast(format!("Quick Look: {}", entry.name), false),
-            Ok("closed") => self.show_toast("Quick Look closed", false),
-            Ok(_) => {
-                // Non-macOS fallback: open built-in Quick Look overlay from current preview.
-                let show_hidden = self
-                    .workspace
-                    .active_pane()
-                    .snapshot
-                    .as_ref()
-                    .is_some_and(|s| s.pref.show_hidden);
-                let path = entry.path.clone();
-                let name = entry.name.clone();
-                let data = self
-                    .runtime
-                    .block_on(read_preview(&path, show_hidden, 0, None));
-                match data {
-                    Ok(preview_data) => {
-                        let texture = match &preview_data {
-                            PreviewData::Image {
-                                tex_width,
-                                tex_height,
-                                rgba,
-                                ..
-                            } => {
-                                let img = ColorImage::from_rgba_unmultiplied(
-                                    [*tex_width, *tex_height],
-                                    rgba,
-                                );
-                                Some(ctx.load_texture(
-                                    format!("ql:{path}"),
-                                    img,
-                                    TextureOptions::LINEAR,
-                                ))
-                            }
-                            _ => None,
-                        };
-                        self.modal = Some(ModalState::QuickLookModal {
-                            name,
-                            data: preview_data,
-                            texture,
-                        });
-                    }
-                    Err(e) => self.show_toast(format!("{e:#}"), true),
-                }
-            }
+        match toggle_quick_look(&self.system_quicklook, &entry.path) {
+            Ok("opened") => self.show_toast(format!("System Quick Look: {}", entry.name), false),
+            Ok("closed") => self.show_toast("System Quick Look closed", false),
+            Ok(_) => self.show_toast("System Quick Look is only available on macOS", true),
             Err(e) => self.show_toast(format!("{e:#}"), true),
+        }
+    }
+
+    /// Toggle Glaza's built-in Quick Look window for the active pane's hovered entry.
+    pub(crate) fn trigger_quick_look(&mut self, ctx: &egui::Context) {
+        if let Some(ModalState::QuickLook(ql)) = &mut self.modal {
+            if ql.is_dirty() && !ql.confirm_discard {
+                ql.confirm_discard = true;
+                return;
+            }
+            self.modal = None;
+            return;
+        }
+        let Some(entry) = self.workspace.active_pane().hovered_entry().cloned() else {
+            return;
+        };
+        self.open_quick_look_for_entry(&entry, ctx);
+    }
+
+    /// Populates `ql` for `entry`, reusing cached previews when warm or loading asynchronously.
+    pub(crate) fn load_quick_look_into(
+        &mut self,
+        ql: &mut QuickLookState,
+        entry: &Entry,
+        ctx: &egui::Context,
+    ) {
+        *ql = QuickLookState::new_loading(entry);
+
+        let show_hidden = self
+            .workspace
+            .active_pane()
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.pref.show_hidden);
+
+        let cached_hit = self
+            .preview
+            .cache
+            .iter()
+            .find(|c| {
+                c.path == entry.path && c.mtime == entry.mtime && c.show_hidden == show_hidden
+            })
+            .map(|c| (c.data.clone(), c.texture.clone()));
+
+        let live_hit = if cached_hit.is_none()
+            && self
+                .workspace
+                .active_pane()
+                .hovered_entry()
+                .is_some_and(|h| h.path == entry.path)
+            && let PreviewState::Loaded { data, texture, .. } = &self.preview.state
+        {
+            Some((data.clone(), texture.clone()))
+        } else {
+            None
+        };
+
+        if let Some((data, texture)) = cached_hit.or(live_hit) {
+            ql.apply_preview(data, texture, entry.size);
+            return;
+        }
+
+        let path = entry.path.clone();
+        let fallback_bytes = entry.size;
+        let tx = self.tx.clone();
+        let ctx_clone = ctx.clone();
+        self.runtime.spawn(async move {
+            let res = read_preview(&path, show_hidden, 0, None)
+                .await
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(AppEvent::QuickLookLoaded {
+                path,
+                fallback_bytes,
+                result: Box::new(res),
+            });
+            ctx_clone.request_repaint();
+        });
+    }
+
+    /// Opens the Quick Look modal for `entry`.
+    pub(crate) fn open_quick_look_for_entry(&mut self, entry: &Entry, ctx: &egui::Context) {
+        let mut ql = QuickLookState::new_loading(entry);
+        self.load_quick_look_into(&mut ql, entry, ctx);
+        self.modal = Some(ModalState::QuickLook(Box::new(ql)));
+    }
+
+    /// Returns `(has_prev, has_next)` for stepping through visible pane entries inside Quick Look.
+    pub(crate) fn quick_look_nav_bounds(&self, current_path: &str) -> (bool, bool) {
+        let visible = self.workspace.active_pane().visible_entries();
+        let Some(pos) = visible.iter().position(|(_, e)| e.path == current_path) else {
+            return (false, false);
+        };
+        (pos > 0, pos + 1 < visible.len())
+    }
+
+    /// Steps Quick Look to the previous (`-1`) or next (`+1`) visible entry in the active pane.
+    pub(crate) fn step_quick_look(
+        &mut self,
+        ql: &mut QuickLookState,
+        delta: isize,
+        ctx: &egui::Context,
+    ) {
+        if ql.is_dirty() {
+            ql.confirm_discard = true;
+            return;
+        }
+        let pane_id = self.workspace.active_pane;
+        let next = {
+            let visible = self.workspace.panes[pane_id].visible_entries();
+            let Some(pos) = visible.iter().position(|(_, e)| e.path == ql.path) else {
+                return;
+            };
+            let target = pos as isize + delta;
+            if target < 0 || target as usize >= visible.len() {
+                return;
+            }
+            let (orig_idx, entry) = visible[target as usize];
+            (orig_idx, entry.clone())
+        };
+        self.move_cursor_to(pane_id, next.0, ctx);
+        self.load_quick_look_into(ql, &next.1, ctx);
+    }
+
+    /// Saves Quick Look's editable text buffer back to disk and refreshes the preview cache/pane.
+    pub(crate) fn save_quick_look(&mut self, ql: &mut QuickLookState, ctx: &egui::Context) {
+        let Some(content) = ql.text_buffer.clone() else {
+            return;
+        };
+        match fs::write(&ql.path, content.as_bytes()) {
+            Ok(()) => {
+                ql.total_bytes = content.len() as u64;
+                ql.text_original = content;
+                ql.save_error = None;
+                ql.confirm_discard = false;
+                ql.save_flash_until = Some(Instant::now() + Duration::from_secs(2));
+                self.preview.cache.retain(|c| c.path != ql.path);
+                let pane_id = self.workspace.active_pane;
+                self.dispatch_pane(pane_id, Action::Refresh, HistoryOp::None, ctx);
+                self.schedule_shared_preview(0, ctx);
+            }
+            Err(err) => {
+                ql.save_error = Some(format!("Save failed: {err}"));
+            }
         }
     }
 }

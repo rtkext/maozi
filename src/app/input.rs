@@ -2,6 +2,7 @@ use super::GlazaApp;
 use crate::state::{HistoryOp, ModalState, SettingsTab, SplitMode};
 use eframe::egui::{self, Key, Modifiers};
 use glaza_keymap::ActionId;
+use glaza_preview::PreviewData;
 use glaza_yazi::Action;
 
 impl GlazaApp {
@@ -24,8 +25,73 @@ impl GlazaApp {
                     } else {
                         self.modal = None;
                     }
+                } else if let Some(ModalState::QuickLook(ql)) = &mut self.modal {
+                    if ql.is_dirty() && !ql.confirm_discard {
+                        ql.confirm_discard = true;
+                    } else {
+                        self.modal = None;
+                    }
                 } else {
                     self.modal = None;
+                }
+                return;
+            }
+            if matches!(self.modal, Some(ModalState::QuickLook(..))) {
+                let events = ctx.input(|i| i.events.clone());
+                let combos = extract_combos_from_events(&events);
+                let text_focused = ctx.egui_wants_keyboard_input();
+                for (combo, _, _) in combos {
+                    if combo == "Cmd+s" || combo == "Ctrl+s" {
+                        if let Some(ModalState::QuickLook(mut ql)) = self.modal.take() {
+                            self.save_quick_look(&mut ql, ctx);
+                            self.modal = Some(ModalState::QuickLook(ql));
+                        }
+                        continue;
+                    }
+                    if combo == "Cmd+[" || combo == "Ctrl+[" {
+                        if let Some(ModalState::QuickLook(mut ql)) = self.modal.take() {
+                            self.step_quick_look(&mut ql, -1, ctx);
+                            self.modal = Some(ModalState::QuickLook(ql));
+                        }
+                        continue;
+                    }
+                    if combo == "Cmd+]" || combo == "Ctrl+]" {
+                        if let Some(ModalState::QuickLook(mut ql)) = self.modal.take() {
+                            self.step_quick_look(&mut ql, 1, ctx);
+                            self.modal = Some(ModalState::QuickLook(ql));
+                        }
+                        continue;
+                    }
+                    if text_focused {
+                        continue;
+                    }
+                    if combo == "Shift+Space" {
+                        self.trigger_quick_look(ctx);
+                        return;
+                    }
+                    let mut stepped: isize = 0;
+                    if let Some(ModalState::QuickLook(ql)) = &mut self.modal {
+                        if matches!(ql.data, PreviewData::Image { .. }) {
+                            match combo.as_str() {
+                                "+" | "=" | "Cmd+=" | "Ctrl+=" => ql.zoom.step_in(),
+                                "-" | "Cmd+-" | "Ctrl+-" => ql.zoom.step_out(),
+                                "0" | "Cmd+0" | "Ctrl+0" => ql.zoom.reset_fit(),
+                                "1" | "Cmd+1" | "Ctrl+1" => ql.zoom.set_actual_size(),
+                                _ => {}
+                            }
+                        }
+                        match combo.as_str() {
+                            "Left" | "h" => stepped = -1,
+                            "Right" | "l" => stepped = 1,
+                            _ => {}
+                        }
+                    }
+                    if stepped != 0
+                        && let Some(ModalState::QuickLook(mut ql)) = self.modal.take()
+                    {
+                        self.step_quick_look(&mut ql, stepped, ctx);
+                        self.modal = Some(ModalState::QuickLook(ql));
+                    }
                 }
                 return;
             }

@@ -1,13 +1,18 @@
 use super::ModalCtx;
 use crate::{
-    state::{SpotModalState, TaskStatus},
+    state::{QuickLookState, SpotModalState, TaskStatus},
     ui::{
         format::format_size,
+        theme_bridge::build_multiline_highlight_job,
         widgets::{draw_pill, meta_row},
     },
 };
-use eframe::egui::{self, RichText, ScrollArea, TextureHandle, Ui, Vec2};
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea,
+    Sense, Stroke, Ui, Vec2,
+};
 use glaza_preview::PreviewData;
+use std::time::Instant;
 
 /// Renders the file metadata inspection modal (`Tab`).
 pub(super) fn draw_spot(
@@ -128,55 +133,558 @@ pub(super) fn draw_tasks(mc: &mut ModalCtx<'_>, ui: &mut Ui) {
     }
 }
 
-/// Renders the fallback Quick Look modal (used on platforms without native Quick Look).
-pub(super) fn draw_quick_look(ui: &mut Ui, data: &PreviewData, texture: Option<&TextureHandle>) {
-    ScrollArea::both()
-        .max_height(520.0)
-        .show(ui, |ui| match data {
-            PreviewData::Image { .. } => {
-                if let Some(tex) = texture {
-                    ui.add(
-                        egui::Image::new(tex)
-                            .max_size(Vec2::new(720.0, 480.0))
-                            .maintain_aspect_ratio(true),
+/// Renders Glaza's native Quick Look modal with editable text saving and zoomable image preview.
+pub(super) fn draw_quick_look(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &mut QuickLookState) {
+    let t = mc.theme.clone();
+    let dirty = ql.is_dirty();
+    let (has_prev, has_next) = mc.app.quick_look_nav_bounds(&ql.path);
+
+    draw_quick_look_header(mc, ui, ql, dirty, has_prev, has_next);
+
+    if ql.confirm_discard {
+        Frame::new()
+            .fill(t.elevated_bg)
+            .inner_margin(Margin::symmetric(12, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Unsaved changes in file.")
+                            .monospace()
+                            .size(11.5)
+                            .color(t.amber),
                     );
+                    if ui.small_button("Save & Close").clicked() {
+                        mc.app.save_quick_look(ql, mc.ctx);
+                        if ql.save_error.is_none() {
+                            *mc.close_win = true;
+                        }
+                    }
+                    if ui.small_button("Discard & Close").clicked() {
+                        *mc.close_win = true;
+                    }
+                    if ui.small_button("Keep Editing").clicked() {
+                        ql.confirm_discard = false;
+                    }
+                });
+            });
+    }
+
+    if let Some(err) = &ql.save_error {
+        Frame::new()
+            .fill(t.elevated_bg)
+            .inner_margin(Margin::symmetric(12, 5))
+            .show(ui, |ui| {
+                ui.label(RichText::new(err).monospace().size(11.5).color(t.red));
+            });
+    }
+
+    ui.painter().line_segment(
+        [
+            egui::Pos2::new(ui.available_rect_before_wrap().left(), ui.cursor().top()),
+            egui::Pos2::new(ui.available_rect_before_wrap().right(), ui.cursor().top()),
+        ],
+        Stroke::new(1.0, t.border),
+    );
+
+    let is_image = matches!(ql.data, PreviewData::Image { .. });
+    Frame::new()
+        .fill(t.bg)
+        .inner_margin(if is_image {
+            Margin::symmetric(8, 8)
+        } else {
+            Margin::symmetric(16, 14)
+        })
+        .show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            if ql.loading {
+                ui.centered_and_justified(|ui| {
+                    ui.label(
+                        RichText::new(format!("Loading {}…", ql.name))
+                            .monospace()
+                            .size(12.0)
+                            .color(t.text_dim),
+                    );
+                });
+                return;
+            }
+            if ql.text_buffer.is_some() {
+                draw_quick_look_text_editor(ui, ql, &t);
+                return;
+            }
+            if let PreviewData::Image {
+                orig_width,
+                orig_height,
+                ..
+            } = &ql.data
+            {
+                let orig_w = *orig_width;
+                let orig_h = *orig_height;
+                draw_quick_look_image(ui, ql, orig_w, orig_h, &t);
+                return;
+            }
+            draw_quick_look_readonly(mc, ui, ql);
+        });
+}
+
+fn draw_quick_look_header(
+    mc: &mut ModalCtx<'_>,
+    ui: &mut Ui,
+    ql: &mut QuickLookState,
+    dirty: bool,
+    has_prev: bool,
+    has_next: bool,
+) {
+    let t = mc.theme.clone();
+    let mut step_delta: isize = 0;
+    let mut do_save = false;
+    let mut do_revert = false;
+
+    Frame::new()
+        .fill(t.panel_bg)
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+
+                if ui
+                    .add_enabled(
+                        has_prev,
+                        egui::Button::new(
+                            RichText::new("<")
+                                .monospace()
+                                .size(13.0)
+                                .color(if has_prev { t.text_bright } else { t.text_muted }),
+                        )
+                        .frame(false),
+                    )
+                    .on_hover_text("Previous file (←)")
+                    .clicked()
+                {
+                    step_delta = -1;
+                }
+
+                ui.label(
+                    RichText::new(&ql.name)
+                        .monospace()
+                        .size(13.0)
+                        .strong()
+                        .color(t.text_bright),
+                );
+
+                if dirty {
+                    ui.label(RichText::new("•").monospace().size(14.0).color(t.amber));
+                } else if ql
+                    .save_flash_until
+                    .is_some_and(|until| Instant::now() < until)
+                {
+                    draw_pill(ui, "SAVED", t.elevated_bg, t.green);
+                } else if ql.text_truncated {
+                    draw_pill(ui, "READ-ONLY", t.elevated_bg, t.text_dim);
+                }
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("×").monospace().size(14.0).color(t.text_dim),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("Close Quick Look (Esc)")
+                        .clicked()
+                    {
+                        if dirty && !ql.confirm_discard {
+                            ql.confirm_discard = true;
+                        } else {
+                            *mc.close_win = true;
+                        }
+                    }
+
+                    if let PreviewData::Image {
+                        orig_width,
+                        orig_height,
+                        ..
+                    } = &ql.data
+                    {
+                        let effective = if ql.zoom.fit {
+                            ql.zoom.last_fit_scale
+                        } else {
+                            ql.zoom.scale
+                        };
+                        let pct = (effective * 100.0).round().max(1.0) as usize;
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(format!("{pct}%"))
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(t.text_dim),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text(format!(
+                                "{orig_width}×{orig_height} px — Click for 100%"
+                            ))
+                            .clicked()
+                        {
+                            ql.zoom.set_actual_size();
+                        }
+
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("+").monospace().size(13.0).color(t.text),
+                                )
+                                .fill(t.elevated_bg)
+                                .stroke(Stroke::new(1.0, t.border))
+                                .corner_radius(CornerRadius::same(4)),
+                            )
+                            .on_hover_text("Zoom in (+)")
+                            .clicked()
+                        {
+                            ql.zoom.step_in();
+                        }
+
+                        let fit_active = ql.zoom.fit;
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Fit").monospace().size(11.5).color(
+                                        if fit_active { t.accent } else { t.text },
+                                    ),
+                                )
+                                .fill(t.elevated_bg)
+                                .stroke(Stroke::new(
+                                    1.0,
+                                    if fit_active { t.accent } else { t.border },
+                                ))
+                                .corner_radius(CornerRadius::same(4)),
+                            )
+                            .on_hover_text("Fit to window (0)")
+                            .clicked()
+                        {
+                            ql.zoom.reset_fit();
+                        }
+
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("-").monospace().size(13.0).color(t.text),
+                                )
+                                .fill(t.elevated_bg)
+                                .stroke(Stroke::new(1.0, t.border))
+                                .corner_radius(CornerRadius::same(4)),
+                            )
+                            .on_hover_text("Zoom out (-)")
+                            .clicked()
+                        {
+                            ql.zoom.step_out();
+                        }
+                    } else if ql.text_buffer.is_some() {
+                        if ui
+                            .add_enabled(
+                                dirty,
+                                egui::Button::new(
+                                    RichText::new("Revert")
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(if dirty { t.text } else { t.text_muted }),
+                                )
+                                .fill(t.elevated_bg)
+                                .stroke(Stroke::new(1.0, t.border))
+                                .corner_radius(CornerRadius::same(4)),
+                            )
+                            .on_hover_text("Discard unsaved edits")
+                            .clicked()
+                        {
+                            do_revert = true;
+                        }
+
+                        if ui
+                            .add_enabled(
+                                dirty,
+                                egui::Button::new(
+                                    RichText::new("Save")
+                                        .monospace()
+                                        .size(11.5)
+                                        .strong()
+                                        .color(if dirty { t.accent_ink } else { t.text_muted }),
+                                )
+                                .fill(if dirty { t.accent } else { t.elevated_bg })
+                                .stroke(Stroke::new(
+                                    1.0,
+                                    if dirty { t.accent } else { t.border },
+                                ))
+                                .corner_radius(CornerRadius::same(4)),
+                            )
+                            .on_hover_text("Save file (Cmd+S)")
+                            .clicked()
+                        {
+                            do_save = true;
+                        }
+                    }
+
+                    ui.label(
+                        RichText::new(format_size(ql.total_bytes))
+                            .monospace()
+                            .size(11.5)
+                            .color(t.text_dim),
+                    );
+
+                    if ui
+                        .add_enabled(
+                            has_next,
+                            egui::Button::new(
+                                RichText::new(">").monospace().size(13.0).color(if has_next {
+                                    t.text_bright
+                                } else {
+                                    t.text_muted
+                                }),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("Next file (→)")
+                        .clicked()
+                    {
+                        step_delta = 1;
+                    }
+                });
+            });
+        });
+
+    if do_revert {
+        ql.revert_text();
+    }
+    if do_save {
+        mc.app.save_quick_look(ql, mc.ctx);
+    }
+    if step_delta != 0 {
+        mc.app.step_quick_look(ql, step_delta, mc.ctx);
+    }
+}
+
+fn draw_quick_look_text_editor(
+    ui: &mut Ui,
+    ql: &mut QuickLookState,
+    t: &crate::ui::theme_bridge::UiTheme,
+) {
+    let language = match &ql.data {
+        PreviewData::Text { language, .. } => language.clone(),
+        _ => "text".to_owned(),
+    };
+    let Some(buf) = &mut ql.text_buffer else {
+        return;
+    };
+    let syntax = t.syntax;
+    let font = FontId::monospace(12.5);
+    let mut layouter = |ui: &Ui, text_buf: &dyn egui::TextBuffer, wrap_width: f32| {
+        let mut job = build_multiline_highlight_job(text_buf.as_str(), &language, &font, &syntax);
+        job.wrap.max_width = wrap_width;
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    ScrollArea::both()
+        .id_salt("ql_text_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_sized(
+                ui.available_size(),
+                egui::TextEdit::multiline(buf)
+                    .code_editor()
+                    .frame(Frame::NONE)
+                    .desired_width(f32::INFINITY)
+                    .layouter(&mut layouter),
+            );
+        });
+}
+
+fn draw_quick_look_image(
+    ui: &mut Ui,
+    ql: &mut QuickLookState,
+    orig_width: usize,
+    orig_height: usize,
+    t: &crate::ui::theme_bridge::UiTheme,
+) {
+    let Some(tex) = ql.texture.as_ref() else {
+        ui.centered_and_justified(|ui| {
+            ui.label(
+                RichText::new("Image texture unavailable")
+                    .monospace()
+                    .color(t.text_dim),
+            );
+        });
+        return;
+    };
+
+    let avail = ui.available_size();
+    let res = tex.resolution();
+    let base_w = orig_width.max(res[0]).max(1);
+    let base_h = orig_height.max(res[1]).max(1);
+    let (eff_scale, _) = ql.zoom.compute_scales(base_w, base_h, avail);
+    let display_size = Vec2::new(
+        (base_w as f32 * eff_scale).max(16.0),
+        (base_h as f32 * eff_scale).max(16.0),
+    );
+    let tex_id = tex.id();
+
+    let zoom_delta = ui.input(|i| {
+        if i.modifiers.command || i.modifiers.ctrl {
+            i.smooth_scroll_delta.y
+        } else {
+            0.0
+        }
+    });
+    if zoom_delta.abs() > 1.0 && ui.rect_contains_pointer(ui.max_rect()) {
+        if zoom_delta > 0.0 {
+            ql.zoom.step_in();
+        } else {
+            ql.zoom.step_out();
+        }
+    }
+
+    ScrollArea::both()
+        .id_salt("ql_img_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let vp = ui.available_size();
+            let pad_x = ((vp.x - display_size.x) * 0.5).max(0.0);
+            let pad_y = ((vp.y - display_size.y) * 0.5).max(0.0);
+            let canvas_w = display_size.x.max(vp.x);
+            let canvas_h = display_size.y.max(vp.y);
+            let (canvas_rect, resp) = ui.allocate_exact_size(
+                Vec2::new(canvas_w, canvas_h),
+                Sense::click_and_drag(),
+            );
+            let img_rect = egui::Rect::from_min_size(
+                canvas_rect.min + Vec2::new(pad_x, pad_y),
+                display_size,
+            );
+            ui.painter().image(
+                tex_id,
+                img_rect,
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            if resp.dragged() {
+                ui.scroll_with_delta(resp.drag_delta());
+            }
+            if resp.double_clicked() {
+                if ql.zoom.fit {
+                    ql.zoom.set_actual_size();
+                } else {
+                    ql.zoom.reset_fit();
                 }
             }
-            PreviewData::Text { content, .. } => {
-                ui.label(RichText::new(content.as_str()).monospace().size(12.5));
+        });
+}
+
+fn draw_quick_look_readonly(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &QuickLookState) {
+    let t = mc.theme;
+    ScrollArea::both()
+        .id_salt("ql_ro_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| match &ql.data {
+            PreviewData::Text {
+                content,
+                language,
+                truncated,
+                ..
+            } => {
+                if *truncated {
+                    ui.label(
+                        RichText::new("Preview truncated (large file) — read-only mode.")
+                            .monospace()
+                            .size(11.0)
+                            .color(t.amber),
+                    );
+                    ui.add_space(4.0);
+                }
+                let font = FontId::monospace(12.5);
+                let job = build_multiline_highlight_job(content, language, &font, &t.syntax);
+                ui.label(job);
             }
             PreviewData::Binary {
+                path,
                 description,
                 mime,
                 total_bytes,
-                ..
             } => {
                 ui.label(
                     RichText::new(format!(
                         "{description}\n{mime}\n{}",
                         format_size(*total_bytes)
                     ))
-                    .monospace(),
+                    .monospace()
+                    .color(t.text_dim),
                 );
-            }
-            PreviewData::Empty { message, .. } => {
-                ui.label(RichText::new(message.as_str()).monospace());
-            }
-            PreviewData::Directory { items, .. } => {
-                for item in items.iter().take(100) {
-                    ui.label(RichText::new(&item.name).monospace());
+                ui.add_space(8.0);
+                if ui.button("Open With…").clicked()
+                    && let Some(entry) = mc
+                        .app
+                        .workspace
+                        .active_pane()
+                        .visible_entries()
+                        .into_iter()
+                        .find(|(_, e)| e.path == *path)
+                        .map(|(_, e)| e.clone())
+                {
+                    *mc.close_win = true;
+                    *mc.open_with_entry = Some(entry);
                 }
             }
-            PreviewData::Archive { entries, .. } => {
-                for entry in entries.iter().take(100) {
-                    ui.label(RichText::new(entry).monospace());
+            PreviewData::Empty { message } => {
+                ui.label(RichText::new(message.as_str()).monospace().color(t.text_dim));
+            }
+            PreviewData::Directory { items, total, .. } => {
+                ui.label(
+                    RichText::new(format!("Directory ({total} items)"))
+                        .monospace()
+                        .size(11.5)
+                        .color(t.text_muted),
+                );
+                ui.add_space(4.0);
+                for item in items.iter().take(200) {
+                    let lbl = if item.dir {
+                        format!("{}/", item.name)
+                    } else {
+                        format!("{}  ({})", item.name, format_size(item.size))
+                    };
+                    ui.label(
+                        RichText::new(lbl)
+                            .monospace()
+                            .size(12.0)
+                            .color(if item.dir { t.blue } else { t.text }),
+                    );
                 }
             }
-            PreviewData::Plugin { lines, .. } => {
+            PreviewData::Archive {
+                format, entries, ..
+            } => {
+                ui.label(
+                    RichText::new(format!("Archive ({format}, {} entries)", entries.len()))
+                        .monospace()
+                        .size(11.5)
+                        .color(t.text_muted),
+                );
+                ui.add_space(4.0);
+                for entry in entries.iter().take(200) {
+                    ui.label(RichText::new(entry).monospace().size(12.0).color(t.text));
+                }
+            }
+            PreviewData::Plugin { plugin, lines, .. } => {
+                ui.label(
+                    RichText::new(format!("Plugin preview: {plugin}"))
+                        .monospace()
+                        .size(11.0)
+                        .color(t.cyan),
+                );
+                ui.add_space(4.0);
                 for line in lines.iter().take(200) {
-                    ui.label(RichText::new(line).monospace().size(12.5));
+                    ui.label(RichText::new(line).monospace().size(12.5).color(t.text));
                 }
             }
-            PreviewData::Cancelled => {}
+            PreviewData::Image { .. } | PreviewData::Cancelled => {}
         });
 }

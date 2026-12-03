@@ -129,7 +129,7 @@ pub const ACTION_DEFS: &[ActionDef] = &[
     ActionDef { id: ActionId::EditPath, category: "Navigation", desc: "Interactive path input (cd)", yazi_run: Some("cd --interactive"), defaults: &["g Space", "Cmd+l", "Ctrl+l", "g l"], extra: false, extra_keys: &["Cmd+l", "Ctrl+l", "g l"] },
 
     // Preview
-    ActionDef { id: ActionId::QuickLook, category: "Preview", desc: "Quick Look preview", yazi_run: Some("shell -- qlmanage -p %h"), defaults: &["Shift+Space"], extra: true, extra_keys: &[] },
+    ActionDef { id: ActionId::QuickLook, category: "Preview", desc: "Quick Look preview", yazi_run: None, defaults: &["Shift+Space"], extra: true, extra_keys: &[] },
     ActionDef { id: ActionId::PreviewDown, category: "Preview", desc: "Scroll preview down", yazi_run: Some("seek 5"), defaults: &["J"], extra: false, extra_keys: &[] },
     ActionDef { id: ActionId::PreviewUp, category: "Preview", desc: "Scroll preview up", yazi_run: Some("seek -5"), defaults: &["K"], extra: false, extra_keys: &[] },
     ActionDef { id: ActionId::TogglePreview, category: "Preview", desc: "Toggle preview pane", yazi_run: None, defaults: &["Cmd+p", "Ctrl+p"], extra: true, extra_keys: &[] },
@@ -222,6 +222,7 @@ pub fn canonical_run_for_action(id: ActionId) -> &'static str {
         return run;
     }
     match id {
+        ActionId::QuickLook => "glaza:quick_look",
         ActionId::TogglePreview => "glaza:toggle_preview",
         ActionId::Undo => "glaza:undo",
         ActionId::SplitToggle => "glaza:split_toggle",

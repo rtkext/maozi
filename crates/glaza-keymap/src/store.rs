@@ -126,7 +126,7 @@ impl KeymapStore {
         if norm.is_empty() {
             return;
         }
-        Self::retain_rules_not_matching_combo(&mut self.glaza_rules, &norm);
+        Self::retain_non_noop_rules_for_combo(&mut self.glaza_rules, &norm);
         self.glaza_rules.prepend_keymap.push(YaziKeyRule {
             on: to_yazi_on_tokens(&norm),
             run: vec![canonical_run_for_action(id).to_owned()],
@@ -137,15 +137,57 @@ impl KeymapStore {
         self.save_keymap_toml();
     }
 
+    /// Adds a custom keymap rule (such as `shell -- qlmanage -p %h`) into Glaza's overlay and persists.
+    pub fn add_custom_binding(&mut self, combo: &str, run: &str, desc: Option<&str>) {
+        let norm = normalize_combo(combo);
+        let run_trimmed = run.trim();
+        if norm.is_empty() || run_trimmed.is_empty() {
+            return;
+        }
+        Self::retain_non_noop_rules_for_combo(&mut self.glaza_rules, &norm);
+        self.glaza_rules.prepend_keymap.push(YaziKeyRule {
+            on: to_yazi_on_tokens(&norm),
+            run: vec![run_trimmed.to_owned()],
+            desc: desc.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+            for_os: None,
+        });
+        self.rebuild();
+        self.save_keymap_toml();
+    }
+
+    /// Removes a custom rule for `combo` from Glaza's overlay (adding `noop` if inherited from Yazi/Preset).
+    pub fn remove_custom_binding(&mut self, combo: &str) {
+        let norm = normalize_combo(combo);
+        if norm.is_empty() {
+            return;
+        }
+        let was_glaza = self
+            .custom_bindings
+            .iter()
+            .any(|c| c.combo == norm && c.origin == BindingOrigin::Glaza);
+        Self::retain_non_noop_rules_for_combo(&mut self.glaza_rules, &norm);
+        self.rebuild();
+        if !was_glaza && self.is_combo_bound(&norm) {
+            self.glaza_rules.prepend_keymap.push(YaziKeyRule {
+                on: to_yazi_on_tokens(&norm),
+                run: vec!["noop".to_owned()],
+                desc: Some(format!("Unbind {norm}")),
+                for_os: None,
+            });
+            self.rebuild();
+        }
+        self.save_keymap_toml();
+    }
+
     /// Removes `combo` from `id` in the Glaza overlay (adding a `noop` rule if inherited from Yazi/Preset).
     pub fn remove_binding(&mut self, id: ActionId, combo: &str) {
         let norm = normalize_combo(combo);
         if norm.is_empty() {
             return;
         }
-        Self::retain_rules_not_matching_combo(&mut self.glaza_rules, &norm);
+        Self::retain_non_noop_rules_for_combo(&mut self.glaza_rules, &norm);
         self.rebuild();
-        if self.get_bindings(id).iter().any(|c| c == &norm) {
+        if self.get_bindings(id).iter().any(|c| c == &norm) || self.is_combo_bound(&norm) {
             self.glaza_rules.prepend_keymap.push(YaziKeyRule {
                 on: to_yazi_on_tokens(&norm),
                 run: vec!["noop".to_owned()],
@@ -397,16 +439,25 @@ impl KeymapStore {
         self.custom_bindings.retain(|c| c.combo != combo);
     }
 
-    fn retain_rules_not_matching_combo(section: &mut KeymapMgrSection, combo: &str) {
-        let keep = |rule: &YaziKeyRule| {
-            parse_yazi_on(&rule.on)
-                .map(|raw| normalize_combo(&raw) != combo)
-                .unwrap_or(true)
+    fn is_combo_bound(&self, combo: &str) -> bool {
+        self.bindings.values().any(|list| list.iter().any(|c| c == combo))
+            || self.custom_bindings.iter().any(|c| c.combo == combo)
+    }
+
+    fn retain_non_noop_rules_for_combo(section: &mut KeymapMgrSection, combo: &str) {
+        let is_noop_for_combo = |rule: &YaziKeyRule| {
+            let matches_combo = parse_yazi_on(&rule.on)
+                .map(|raw| normalize_combo(&raw) == combo)
+                .unwrap_or(false);
+            if !matches_combo {
+                return true;
+            }
+            rule.run.len() == 1 && rule.run[0].trim() == "noop"
         };
-        section.prepend_keymap.retain(&keep);
-        section.append_keymap.retain(&keep);
+        section.prepend_keymap.retain(&is_noop_for_combo);
+        section.append_keymap.retain(&is_noop_for_combo);
         if let Some(full) = &mut section.keymap {
-            full.retain(&keep);
+            full.retain(&is_noop_for_combo);
             if full.is_empty() {
                 section.keymap = None;
             }
@@ -687,5 +738,110 @@ mod tests {
                 .iter()
                 .any(|c| c.key == "b" && c.desc == "Toggle Lua git badges"));
         }
+    }
+
+    #[test]
+    fn quick_look_variants_and_unbind_preserved_after_manual_rule_removal() {
+        let dir_tag = format!("ql-test-{}", std::process::id());
+        let yazi_dir = std::env::temp_dir().join(format!("{dir_tag}-yazi"));
+        let glaza_dir = std::env::temp_dir().join(format!("{dir_tag}-glaza"));
+        let _ = std::fs::remove_dir_all(&yazi_dir);
+        let _ = std::fs::remove_dir_all(&glaza_dir);
+        std::fs::create_dir_all(&yazi_dir).unwrap();
+        std::fs::create_dir_all(&glaza_dir).unwrap();
+
+        std::fs::write(
+            yazi_dir.join("keymap.toml"),
+            "[[mgr.prepend_keymap]]\non = \"F2\"\nrun = \"plugin custom-yazi\"\ndesc = \"Yazi custom\"\n",
+        )
+        .unwrap();
+
+        let yazi_cfg = YaziConfig::load_from_dir(&yazi_dir);
+        let glaza_cfg = GlazaConfig::load_from_dir(&glaza_dir);
+        let mut store = KeymapStore::load(&yazi_cfg, &glaza_cfg);
+
+        // 1. Binding built-in Quick Look writes `glaza:quick_look`, NOT `qlmanage`.
+        store.add_binding(ActionId::QuickLook, "Alt+Space");
+        let saved_toml = std::fs::read_to_string(glaza_dir.join("keymap.toml")).unwrap();
+        assert!(saved_toml.contains("glaza:quick_look"));
+        assert!(!saved_toml.contains("qlmanage"));
+        assert_eq!(
+            store.match_step(&["Alt+Space".into()]).action,
+            Some(ActionId::QuickLook)
+        );
+
+        // 2. Adding system Quick Look via custom rule coexists cleanly under custom bindings.
+        store.add_custom_binding(
+            "Cmd+Shift+Space",
+            "shell -- qlmanage -p %h",
+            Some("System Quick Look"),
+        );
+        assert_eq!(
+            store.match_step(&["Cmd+Shift+Space".into()]).custom_runs,
+            Some(vec!["shell -- qlmanage -p %h".into()])
+        );
+        assert_eq!(
+            store.match_step(&["Alt+Space".into()]).action,
+            Some(ActionId::QuickLook)
+        );
+
+        // 3. Unbind Space -> bind Space to Quick Look -> manually delete Quick Look rule -> Space stays unbound!
+        store.remove_binding(ActionId::SelectToggle, "Space");
+        assert_eq!(store.match_step(&["Space".into()]).action, None);
+
+        store.add_binding(ActionId::QuickLook, "Space");
+        assert_eq!(
+            store.match_step(&["Space".into()]).action,
+            Some(ActionId::QuickLook)
+        );
+
+        // Simulate user manually removing ONLY the Quick Look block from ~/.config/glaza/keymap.toml.
+        let before_manual = std::fs::read_to_string(glaza_dir.join("keymap.toml")).unwrap();
+        assert!(before_manual.contains("run  = \"noop\""));
+        assert!(before_manual.contains("run  = \"glaza:quick_look\""));
+        let stripped = before_manual
+            .split("\n\n")
+            .filter(|blk| !blk.contains("run  = \"glaza:quick_look\"") || !blk.contains("\"<Space>\""))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        std::fs::write(glaza_dir.join("keymap.toml"), format!("{stripped}\n")).unwrap();
+
+        let reloaded_glaza = GlazaConfig::load_from_dir(&glaza_dir);
+        let mut reloaded_store = KeymapStore::load(&yazi_cfg, &reloaded_glaza);
+        assert_eq!(
+            reloaded_store.match_step(&["Space".into()]).action,
+            None,
+            "Space must stay unbound instead of snapping back to SelectToggle"
+        );
+        assert_eq!(
+            reloaded_store.match_step(&["Space".into()]).custom_runs,
+            None
+        );
+
+        // 4. Unbinding Space then binding custom `shell -- qlmanage -p %h` then removing custom keeps Space unbound!
+        reloaded_store.add_custom_binding("Space", "shell -- qlmanage -p %h", Some("Sys QL"));
+        assert_eq!(
+            reloaded_store.match_step(&["Space".into()]).custom_runs,
+            Some(vec!["shell -- qlmanage -p %h".into()])
+        );
+        reloaded_store.remove_custom_binding("Space");
+        assert_eq!(reloaded_store.match_step(&["Space".into()]).action, None);
+
+        // 5. Removing a Yazi custom rule writes `noop` without modifying Yazi's keymap.toml.
+        reloaded_store.remove_custom_binding("F2");
+        assert_eq!(
+            reloaded_store.match_step(&["F2".into()]).custom_runs,
+            None
+        );
+
+        // 6. Resetting SelectToggle restores Space -> SelectToggle cleanly.
+        reloaded_store.reset_action(ActionId::SelectToggle);
+        assert_eq!(
+            reloaded_store.match_step(&["Space".into()]).action,
+            Some(ActionId::SelectToggle)
+        );
+
+        let _ = std::fs::remove_dir_all(&yazi_dir);
+        let _ = std::fs::remove_dir_all(&glaza_dir);
     }
 }

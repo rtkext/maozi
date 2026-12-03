@@ -30,14 +30,17 @@ pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
     let pane_id = app.workspace.active_pane;
 
     let title = modal_title(&modal);
-    let is_settings = matches!(modal, ModalState::Settings { .. });
+    let is_custom_chrome = matches!(
+        modal,
+        ModalState::Settings { .. } | ModalState::QuickLook(..)
+    );
 
     let base_frame = Frame::window(&ctx.style_of(if t.is_light {
         egui::Theme::Light
     } else {
         egui::Theme::Dark
     }));
-    let frame = if is_settings {
+    let frame = if is_custom_chrome {
         base_frame
             .fill(t.bg)
             .stroke(Stroke::new(1.0, t.border_strong))
@@ -55,12 +58,12 @@ pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
         .frame(frame);
 
-    if is_settings {
+    if is_custom_chrome {
         win = win
             .title_bar(false)
-            .default_size(Vec2::new(860.0, 560.0))
-            .min_width(680.0)
-            .min_height(440.0);
+            .default_size(Vec2::new(880.0, 600.0))
+            .min_width(580.0)
+            .min_height(380.0);
     } else {
         win = win.default_width(modal_default_width(&modal));
     }
@@ -199,6 +202,7 @@ pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
                 editor,
                 plugin_args,
                 write_to_yazi,
+                custom_rule,
             } => settings::draw_settings(
                 &mut mc,
                 ui,
@@ -209,9 +213,10 @@ pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
                 editor,
                 plugin_args,
                 write_to_yazi,
+                custom_rule,
             ),
-            ModalState::QuickLookModal { data, texture, .. } => {
-                inspect::draw_quick_look(ui, data, texture.as_ref());
+            ModalState::QuickLook(ql) => {
+                inspect::draw_quick_look(&mut mc, ui, ql);
             }
         }
     });
@@ -251,7 +256,7 @@ fn modal_title(modal: &ModalState) -> String {
         ModalState::Tasks => "Background Tasks (w)".to_owned(),
         ModalState::Search { .. } => "Deep Search".to_owned(),
         ModalState::Settings { .. } => "glaza config".to_owned(),
-        ModalState::QuickLookModal { name, .. } => format!("Quick Look — {name}"),
+        ModalState::QuickLook(ql) => format!("Quick Look — {}", ql.name),
     }
 }
 
@@ -260,7 +265,7 @@ fn is_resizable(modal: &ModalState) -> bool {
         modal,
         ModalState::Settings { .. }
             | ModalState::Search { .. }
-            | ModalState::QuickLookModal { .. }
+            | ModalState::QuickLook(..)
             | ModalState::BulkRename { .. }
             | ModalState::Shell { .. }
             | ModalState::Zoxide { .. }
@@ -270,10 +275,7 @@ fn is_resizable(modal: &ModalState) -> bool {
 }
 
 fn modal_default_width(modal: &ModalState) -> f32 {
-    if matches!(
-        modal,
-        ModalState::Settings { .. } | ModalState::QuickLookModal { .. }
-    ) {
+    if matches!(modal, ModalState::Settings { .. } | ModalState::QuickLook(..)) {
         860.0
     } else if matches!(
         modal,

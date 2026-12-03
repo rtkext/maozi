@@ -1,7 +1,7 @@
 use super::ModalCtx;
 use crate::{
     app::extract_combos_from_events,
-    state::{ConfigEditorState, SettingsTab},
+    state::{ConfigEditorState, CustomRuleDraft, SettingsTab},
     ui::{theme_bridge::UiTheme, widgets::draw_pill},
 };
 use eframe::egui::{
@@ -38,6 +38,7 @@ pub(super) fn draw_settings(
     editor: &mut Option<ConfigEditorState>,
     plugin_args: &mut String,
     write_to_yazi: &mut bool,
+    custom_rule: &mut CustomRuleDraft,
 ) {
     let t = mc.theme;
     ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -62,6 +63,7 @@ pub(super) fn draw_settings(
                     editor,
                     plugin_args,
                     write_to_yazi,
+                    custom_rule,
                     t,
                     avail_h,
                 );
@@ -312,6 +314,7 @@ fn draw_content_pane(
     editor: &mut Option<ConfigEditorState>,
     plugin_args: &mut String,
     write_to_yazi: &mut bool,
+    custom_rule: &mut CustomRuleDraft,
     t: &UiTheme,
     height: f32,
 ) {
@@ -352,6 +355,7 @@ fn draw_content_pane(
                                         capturing,
                                         recorded,
                                         editor,
+                                        custom_rule,
                                         t,
                                     );
                                 }
@@ -926,6 +930,7 @@ fn draw_appearance_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme) {
     );
 }
 
+#[expect(clippy::too_many_arguments)]
 fn draw_keybindings_tab(
     mc: &mut ModalCtx<'_>,
     ui: &mut Ui,
@@ -933,6 +938,7 @@ fn draw_keybindings_tab(
     capturing: &mut Option<ActionId>,
     recorded: &mut Vec<String>,
     editor: &mut Option<ConfigEditorState>,
+    custom_rule: &mut CustomRuleDraft,
     t: &UiTheme,
 ) {
     tui_section_header(ui, "Keymap Layers (Yazi keymap.toml + Glaza Overlay)", t);
@@ -972,7 +978,7 @@ fn draw_keybindings_tab(
         draw_capture_banner(mc, ui, cap_id, capturing, recorded, t);
     }
 
-    draw_action_list(mc, ui, filter, capturing, recorded, t);
+    draw_action_list(mc, ui, filter, capturing, recorded, custom_rule, t);
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {
@@ -1748,41 +1754,53 @@ fn draw_config_editor(
         });
 
     if save_requested && let Some(path) = ed.path.clone() {
-        let validation = if ed.is_toml {
-            validate_toml_str(&ed.content)
-        } else {
-            Ok(())
-        };
-        match validation {
-            Ok(()) => {
-                if let Some(parent) = path.parent()
-                    && let Err(e) = fs::create_dir_all(parent)
-                {
-                    ed.error = Some(format!("Cannot create {}: {e}", parent.display()));
-                } else if let Err(e) = fs::write(&path, &ed.content) {
-                    ed.error = Some(format!("Cannot write {}: {e}", path.display()));
-                } else {
-                    ed.original = ed.content.clone();
-                    ed.error = None;
-                    let restart = ed.needs_session_restart;
-                    mc.app.reload_all_configs(mc.ctx);
-                    if restart {
-                        mc.app.restart_yazi_session(mc.ctx);
-                    }
-                    mc.app.show_toast(
-                        format!("Saved {} & reloaded config", path.file_name().and_then(|s| s.to_str()).unwrap_or("file")),
-                        false,
-                    );
-                }
-            }
-            Err(err) => {
-                ed.error = Some(format!("TOML syntax error: {err}"));
-            }
-        }
+        apply_config_editor_save(mc.app, mc.ctx, ed, &path);
     }
 
     if back_requested {
         *editor_opt = None;
+    }
+}
+
+fn apply_config_editor_save(
+    app: &mut crate::app::GlazaApp,
+    ctx: &egui::Context,
+    ed: &mut ConfigEditorState,
+    path: &Path,
+) {
+    let validation = if ed.is_toml {
+        validate_toml_str(&ed.content)
+    } else {
+        Ok(())
+    };
+    match validation {
+        Ok(()) => {
+            if let Some(parent) = path.parent()
+                && let Err(e) = fs::create_dir_all(parent)
+            {
+                ed.error = Some(format!("Cannot create {}: {e}", parent.display()));
+            } else if let Err(e) = fs::write(path, &ed.content) {
+                ed.error = Some(format!("Cannot write {}: {e}", path.display()));
+            } else {
+                ed.original = ed.content.clone();
+                ed.error = None;
+                let restart = ed.needs_session_restart;
+                app.reload_all_configs(ctx);
+                if restart {
+                    app.restart_yazi_session(ctx);
+                }
+                app.show_toast(
+                    format!(
+                        "Saved {} & reloaded config",
+                        path.file_name().and_then(|s| s.to_str()).unwrap_or("file")
+                    ),
+                    false,
+                );
+            }
+        }
+        Err(err) => {
+            ed.error = Some(format!("TOML syntax error: {err}"));
+        }
     }
 }
 
@@ -1852,6 +1870,7 @@ fn draw_action_list(
     filter: &str,
     capturing: &mut Option<ActionId>,
     recorded: &mut Vec<String>,
+    custom_rule: &mut CustomRuleDraft,
     t: &UiTheme,
 ) {
     let q = filter.trim().to_ascii_lowercase();
@@ -1936,7 +1955,8 @@ fn draw_action_list(
                 });
             });
         }
-        if !mc.app.keymap.custom_bindings().is_empty() {
+        let custom_snapshot: Vec<_> = mc.app.keymap.custom_bindings().to_vec();
+        if !custom_snapshot.is_empty() {
             ui.add_space(6.0);
             ui.label(
                 RichText::new("KEYMAP.TOML CUSTOM RULES")
@@ -1945,7 +1965,7 @@ fn draw_action_list(
                     .strong()
                     .color(t.cyan),
             );
-            for custom in mc.app.keymap.custom_bindings() {
+            for custom in &custom_snapshot {
                 let col = match custom.origin {
                     BindingOrigin::Glaza => t.amber,
                     _ => t.cyan,
@@ -1960,12 +1980,24 @@ fn draw_action_list(
                                 .color(t.text),
                         ),
                     );
-                    ui.label(
-                        RichText::new(&custom.combo)
-                            .monospace()
-                            .size(11.0)
-                            .color(col),
-                    );
+                    Frame::new()
+                        .fill(t.panel_bg)
+                        .stroke(Stroke::new(1.0, t.border_strong))
+                        .corner_radius(CornerRadius::same(4))
+                        .inner_margin(Margin::symmetric(5, 2))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&custom.combo)
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(col),
+                                );
+                                if ui.small_button("×").clicked() {
+                                    mc.app.keymap.remove_custom_binding(&custom.combo);
+                                }
+                            });
+                        });
                     ui.label(
                         RichText::new(custom.runs.join("; "))
                             .monospace()
@@ -1975,6 +2007,49 @@ fn draw_action_list(
                 });
             }
         }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add(
+                egui::TextEdit::singleline(&mut custom_rule.key)
+                    .desired_width(90.0)
+                    .font(FontId::monospace(11.0))
+                    .hint_text("Key (Space)"),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut custom_rule.run)
+                    .desired_width(210.0)
+                    .font(FontId::monospace(11.0))
+                    .hint_text("Run (shell -- qlmanage -p %h)"),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut custom_rule.desc)
+                    .desired_width(130.0)
+                    .font(FontId::monospace(11.0))
+                    .hint_text("Description"),
+            );
+            if ui
+                .small_button("System Quick Look")
+                .on_hover_text("Fill macOS qlmanage -p custom rule")
+                .clicked()
+            {
+                custom_rule.run = "shell -- qlmanage -p %h".to_owned();
+                if custom_rule.desc.trim().is_empty() {
+                    custom_rule.desc = "System Quick Look (qlmanage)".to_owned();
+                }
+            }
+            let can_add = !custom_rule.key.trim().is_empty() && !custom_rule.run.trim().is_empty();
+            if ui.add_enabled(can_add, egui::Button::new("Add Rule")).clicked() {
+                mc.app.keymap.add_custom_binding(
+                    &custom_rule.key,
+                    &custom_rule.run,
+                    Some(&custom_rule.desc),
+                );
+                custom_rule.key.clear();
+                custom_rule.run.clear();
+                custom_rule.desc.clear();
+            }
+        });
     });
 }
 
@@ -2140,4 +2215,198 @@ fn tui_stepper_f32(
         next = Some(((val + step) * 2.0).round() / 2.0);
     }
     next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_config_editor_save;
+    use crate::{
+        app::GlazaApp,
+        state::{ConfigEditorState, CustomRuleDraft, ModalState, SettingsTab},
+        ui::modals::draw_modals,
+    };
+    use eframe::egui::{self, Event, Key, Modifiers, RawInput, Rect, Vec2};
+    use glaza_keymap::ActionId;
+    use glaza_yazi_config::{GlazaConfig, YaziConfig};
+    use std::{fs, path::PathBuf, sync::Arc};
+
+    struct TestDir(PathBuf);
+    impl TestDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "glaza-settings-{tag}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn isolated_test_app(
+        ctx: &egui::Context,
+        yazi_toml: &str,
+    ) -> (TestDir, PathBuf, PathBuf, GlazaApp) {
+        let root = TestDir::new("ui");
+        let yazi_dir = root.path().join("yazi");
+        let glaza_dir = root.path().join("glaza");
+        fs::create_dir_all(&yazi_dir).unwrap();
+        fs::create_dir_all(&glaza_dir).unwrap();
+        fs::write(yazi_dir.join("yazi.toml"), yazi_toml).unwrap();
+
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+        let yazi_cfg = YaziConfig::load_from_dir(&yazi_dir);
+        let glaza_cfg = GlazaConfig::load_from_dir(&glaza_dir);
+        let app = GlazaApp::from_loaded(ctx, runtime, None, yazi_cfg, glaza_cfg);
+        (root, yazi_dir, glaza_dir, app)
+    }
+
+    fn run_ui_frame(app: &mut GlazaApp, ctx: &egui::Context, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1280.0, 820.0))),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            draw_modals(app, ui.ctx());
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn settings_ui_renders_all_tabs_and_captures_quick_look_key_to_glaza_keymap() {
+        let ctx = egui::Context::default();
+        let (_root, _yazi_dir, glaza_dir, mut app) = isolated_test_app(&ctx, "[mgr]\nshow_hidden = false\n");
+
+        // Render every Settings tab in real egui frames without panics.
+        for tab in [
+            SettingsTab::General,
+            SettingsTab::Appearance,
+            SettingsTab::Keybindings,
+            SettingsTab::Plugins,
+            SettingsTab::ConfigFiles,
+        ] {
+            app.modal = Some(ModalState::Settings {
+                tab,
+                filter: String::new(),
+                capturing: None,
+                recorded: Vec::new(),
+                editor: None,
+                plugin_args: String::new(),
+                write_to_yazi: false,
+                custom_rule: CustomRuleDraft::default(),
+            });
+            run_ui_frame(&mut app, &ctx, Vec::new());
+            assert!(matches!(app.modal, Some(ModalState::Settings { .. })));
+        }
+
+        // Open Keybindings capture for ActionId::QuickLook and press Space -> persists `glaza:quick_look`.
+        app.keymap.remove_binding(ActionId::SelectToggle, "Space");
+        app.modal = Some(ModalState::Settings {
+            tab: SettingsTab::Keybindings,
+            filter: String::new(),
+            capturing: Some(ActionId::QuickLook),
+            recorded: Vec::new(),
+            editor: None,
+            plugin_args: String::new(),
+            write_to_yazi: false,
+            custom_rule: CustomRuleDraft::default(),
+        });
+        run_ui_frame(
+            &mut app,
+            &ctx,
+            vec![Event::Key {
+                key: Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        // Second key/Enter finalizes single-key chord or click Save; send Enter to commit captured `[Space]`.
+        run_ui_frame(
+            &mut app,
+            &ctx,
+            vec![Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+
+        let keymap_on_disk = fs::read_to_string(glaza_dir.join("keymap.toml")).unwrap();
+        assert!(keymap_on_disk.contains("glaza:quick_look"));
+        assert!(!keymap_on_disk.contains("qlmanage"));
+        assert_eq!(
+            app.keymap.match_step(&["Space".into()]).action,
+            Some(ActionId::QuickLook)
+        );
+    }
+
+    #[test]
+    fn settings_config_changes_and_editor_saves_reflect_in_yazi_and_glaza_files() {
+        let ctx = egui::Context::default();
+        let initial_yazi = "# User Yazi comment\n[mgr]\nshow_hidden = false\nsort_by = \"natural\"\n";
+        let (_root, yazi_dir, glaza_dir, mut app) = isolated_test_app(&ctx, initial_yazi);
+
+        // 1. Direct write to yazi.toml preserves user comments and reloads effective config.
+        app.apply_yazi_toml_key_live("mgr", "show_hidden", "true", &ctx);
+        let yazi_after = fs::read_to_string(yazi_dir.join("yazi.toml")).unwrap();
+        assert!(yazi_after.contains("# User Yazi comment"));
+        assert!(yazi_after.contains("show_hidden = true"));
+        assert!(app.yazi_config.mgr.show_hidden);
+        assert!(!glaza_dir.join("config.toml").exists());
+
+        // 2. Writing to Glaza overlay leaves yazi.toml untouched and persists ~/.config/glaza/config.toml.
+        app.glaza_config.mgr.sort_by = Some("mtime".to_owned());
+        app.glaza_config.plugins.disabled.push("git".to_owned());
+        app.apply_mgr_overlay_live(&ctx);
+        let glaza_cfg_on_disk = fs::read_to_string(glaza_dir.join("config.toml")).unwrap();
+        assert!(glaza_cfg_on_disk.contains("sort_by = \"mtime\""));
+        assert!(glaza_cfg_on_disk.contains("\"git\""));
+        assert_eq!(app.yazi_config.mgr.sort_by, "mtime");
+        assert!(!app.yazi_config.is_plugin_enabled("git"));
+        assert!(!fs::read_to_string(yazi_dir.join("yazi.toml")).unwrap().contains("mtime"));
+
+        // 3. Inline ConfigEditor validation rejects broken TOML without touching disk, then saves valid custom qlmanage rule.
+        let keymap_path = glaza_dir.join("keymap.toml");
+        let mut ed = ConfigEditorState {
+            title: "Glaza keymap.toml".to_owned(),
+            path: Some(keymap_path.clone()),
+            content: "[[mgr.prepend_keymap]\nbroken = [".to_owned(),
+            original: String::new(),
+            is_toml: true,
+            needs_session_restart: false,
+            error: None,
+        };
+        apply_config_editor_save(&mut app, &ctx, &mut ed, &keymap_path);
+        assert!(ed.error.is_some());
+        assert!(!keymap_path.exists());
+
+        ed.content = "[[mgr.prepend_keymap]]\non = \"<C-Space>\"\nrun = \"shell -- qlmanage -p %h\"\ndesc = \"System Quick Look\"\n".to_owned();
+        apply_config_editor_save(&mut app, &ctx, &mut ed, &keymap_path);
+        assert_eq!(ed.error, None);
+        assert!(keymap_path.is_file());
+        assert_eq!(
+            app.keymap.match_step(&["Ctrl+Space".into()]).custom_runs,
+            Some(vec!["shell -- qlmanage -p %h".into()])
+        );
+    }
 }

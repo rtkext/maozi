@@ -224,6 +224,18 @@ fn load_custom_or_kaku_font(ctx: &egui::Context, preferred_font: Option<&str>) {
     }
 }
 
+fn token_color(kind: TokenKind, palette: &UiSyntaxPalette) -> Color32 {
+    match kind {
+        TokenKind::Normal => palette.normal,
+        TokenKind::Keyword => palette.keyword,
+        TokenKind::String => palette.string,
+        TokenKind::Number => palette.number,
+        TokenKind::Comment => palette.comment,
+        TokenKind::Key => palette.key,
+        TokenKind::Type => palette.ty,
+    }
+}
+
 pub(crate) fn highlight_to_layout_job(
     line: &str,
     language: &str,
@@ -242,16 +254,73 @@ pub(crate) fn highlight_to_layout_job(
         return job;
     }
     for span in highlighted.spans {
-        let color = match span.kind {
-            TokenKind::Normal => palette.normal,
-            TokenKind::Keyword => palette.keyword,
-            TokenKind::String => palette.string,
-            TokenKind::Number => palette.number,
-            TokenKind::Comment => palette.comment,
-            TokenKind::Key => palette.key,
-            TokenKind::Type => palette.ty,
-        };
-        job.append(&highlighted.display_text[span.start..span.end], 0.0, fmt(color));
+        job.append(
+            &highlighted.display_text[span.start..span.end],
+            0.0,
+            fmt(token_color(span.kind, palette)),
+        );
     }
     job
+}
+
+/// Builds a syntax-colored [`LayoutJob`] whose text matches `source` byte-for-byte for editable `TextEdit`.
+pub(crate) fn build_multiline_highlight_job(
+    source: &str,
+    language: &str,
+    font: &FontId,
+    palette: &UiSyntaxPalette,
+) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let fmt = |color: Color32| TextFormat {
+        font_id: font.clone(),
+        color,
+        ..Default::default()
+    };
+    if source.len() > 128 * 1024 {
+        job.append(source, 0.0, fmt(palette.normal));
+        return job;
+    }
+    for raw_seg in source.split_inclusive('\n') {
+        let (line_body, has_nl) = match raw_seg.strip_suffix('\n') {
+            Some(body) => (body, true),
+            None => (raw_seg, false),
+        };
+        if !line_body.is_empty() {
+            let highlighted = highlight_line(line_body, language);
+            if highlighted.display_text == line_body && !highlighted.spans.is_empty() {
+                for span in highlighted.spans {
+                    job.append(
+                        &highlighted.display_text[span.start..span.end],
+                        0.0,
+                        fmt(token_color(span.kind, palette)),
+                    );
+                }
+            } else {
+                job.append(line_body, 0.0, fmt(palette.normal));
+            }
+        }
+        if has_nl {
+            job.append("\n", 0.0, fmt(palette.normal));
+        }
+    }
+    job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{UiTheme, build_multiline_highlight_job};
+    use eframe::egui::FontId;
+    use glaza_theme::GlazaTheme;
+
+    #[test]
+    fn multiline_highlight_job_preserves_exact_source_bytes() {
+        let theme = UiTheme::from(&GlazaTheme::kaku_oled());
+        let font = FontId::monospace(12.5);
+        let long_line = "x".repeat(4500);
+        let sample = format!(
+            "# comment line\nexport CLOUD_CODE_URL=\"https://example.com\"\n\n\tindented = true\n{long_line}\nend"
+        );
+        let job = build_multiline_highlight_job(&sample, "sh", &font, &theme.syntax);
+        assert_eq!(job.text, sample);
+    }
 }
