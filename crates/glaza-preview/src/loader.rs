@@ -77,6 +77,24 @@ pub async fn read_preview_with_limits(
         });
     }
 
+    if glaza_platform::is_video_path(path) {
+        let vid_path = path.to_path_buf();
+        let latest_owned = latest_seq.clone();
+        if let Some(vid_preview) = tokio::task::spawn_blocking(move || {
+            handlers::video::read_video_preview(
+                &vid_path,
+                total_bytes,
+                seq,
+                latest_owned.as_deref(),
+            )
+        })
+        .await
+        .context("Video preview worker panicked")?
+        {
+            return Ok(vid_preview);
+        }
+    }
+
     if handlers::image::is_supported_image_within_limit(path, total_bytes, limits.max_image_bytes) {
         let img_path = path.to_path_buf();
         let latest_owned = latest_seq.clone();

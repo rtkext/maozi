@@ -80,6 +80,17 @@ pub enum PreviewData {
         rgba: Vec<u8>,
         total_bytes: u64,
     },
+    Video {
+        mime: String,
+        codec: Option<String>,
+        duration_text: Option<String>,
+        orig_width: usize,
+        orig_height: usize,
+        tex_width: usize,
+        tex_height: usize,
+        rgba: Vec<u8>,
+        total_bytes: u64,
+    },
     Archive {
         format: String,
         entries: Vec<String>,
@@ -101,6 +112,48 @@ pub enum PreviewData {
         message: String,
     },
     Cancelled,
+}
+
+impl PreviewData {
+    /// Returns original `(width, height)` if this preview holds an image or video frame.
+    pub fn raster_dimensions(&self) -> Option<(usize, usize)> {
+        match self {
+            Self::Image {
+                orig_width,
+                orig_height,
+                ..
+            }
+            | Self::Video {
+                orig_width,
+                orig_height,
+                ..
+            } => Some((*orig_width, *orig_height)),
+            _ => None,
+        }
+    }
+
+    /// Takes the CPU RGBA buffer (shrinking it to zero) for GPU texture upload.
+    pub fn take_raster_rgba(&mut self) -> Option<(usize, usize, Vec<u8>)> {
+        match self {
+            Self::Image {
+                tex_width,
+                tex_height,
+                rgba,
+                ..
+            }
+            | Self::Video {
+                tex_width,
+                tex_height,
+                rgba,
+                ..
+            } if !rgba.is_empty() => {
+                let bytes = std::mem::take(rgba);
+                rgba.shrink_to_fit();
+                Some((*tex_width, *tex_height, bytes))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Best-effort fast MIME guess from extension/directory status for plugin rule matching.
@@ -132,7 +185,9 @@ pub fn guess_mime_for_path(path: &std::path::Path, is_dir: bool) -> Option<&'sta
         "heic" | "heif" | "hif" => "image/heic",
         "avif" => "image/avif",
         "tif" | "tiff" => "image/tiff",
-        "svg" => "image/svg+xml",
+        "dng" => "image/x-adobe-dng",
+        "cr2" | "nef" | "arw" | "raf" | "rw2" | "orf" | "pef" | "srw" => "image/x-raw",
+        "svg" | "svgz" => "image/svg+xml",
         "dmg" => "application/x-apple-diskimage",
         "iso" => "application/x-iso9660-image",
         "mp3" => "audio/mpeg",
@@ -144,6 +199,13 @@ pub fn guess_mime_for_path(path: &std::path::Path, is_dir: bool) -> Option<&'sta
         "mov" => "video/quicktime",
         "mkv" => "video/x-matroska",
         "webm" => "video/webm",
+        "avi" => "video/x-msvideo",
+        "flv" => "video/x-flv",
+        "wmv" => "video/x-ms-wmv",
+        "mts" | "m2ts" => "video/mp2t",
+        "3gp" => "video/3gpp",
+        "ogv" => "video/ogg",
+        "mpg" | "mpeg" => "video/mpeg",
         "zip" => "application/zip",
         "tar" => "application/x-tar",
         "gz" | "tgz" => "application/gzip",
@@ -166,6 +228,7 @@ pub struct FileMetadata {
     pub opens_with: Option<String>,
     pub checksum: Option<String>,
     pub image_rows: Vec<(String, String)>,
+    pub video_rows: Vec<(String, String)>,
     pub disk_image_rows: Vec<(String, String)>,
 }
 

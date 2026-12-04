@@ -187,8 +187,78 @@ mod tests {
             Some("image/heic")
         );
         assert_eq!(
+            crate::guess_mime_for_path(std::path::Path::new("/tmp/raw.dng"), false),
+            Some("image/x-adobe-dng")
+        );
+        assert_eq!(
             crate::guess_mime_for_path(std::path::Path::new("/tmp/app.dmg"), false),
             Some("application/x-apple-diskimage")
         );
+
+        // SVG vector preview + metadata
+        let svg_path = dir.join("vector.svg");
+        fs::write(
+            &svg_path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120"><rect width="240" height="120" fill="#1e293b"/></svg>"##,
+        )
+        .unwrap();
+        let svg_meta = read_metadata(svg_path.to_str().unwrap(), None).unwrap();
+        assert!(svg_meta.image_rows.iter().any(|(k, v)| k == "DIMENSIONS" && v == "240×120"));
+        if let Ok(PreviewData::Image {
+            mime,
+            orig_width,
+            orig_height,
+            rgba,
+            ..
+        }) = read_preview(svg_path.to_str().unwrap(), false, 1, Some(Arc::clone(&seq))).await
+        {
+            assert_eq!(mime, "image/svg+xml");
+            assert_eq!((orig_width, orig_height), (240, 120));
+            assert!(!rgba.is_empty());
+        }
+
+        // MOV video first-frame preview + metadata when ffmpeg is available
+        let mov_path = dir.join("sample.mov");
+        if Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=320x180:d=0.2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                mov_path.to_str().unwrap(),
+            ])
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            let mov_meta = read_metadata(mov_path.to_str().unwrap(), None).unwrap();
+            assert!(mov_meta.video_rows.iter().any(|(k, v)| k == "DIMENSIONS" && v == "320×180"));
+            match read_preview(mov_path.to_str().unwrap(), false, 1, Some(Arc::clone(&seq)))
+                .await
+                .unwrap()
+            {
+                PreviewData::Video {
+                    mime,
+                    orig_width,
+                    orig_height,
+                    tex_width,
+                    tex_height,
+                    rgba,
+                    ..
+                } => {
+                    assert_eq!(mime, "video/quicktime");
+                    assert_eq!((orig_width, orig_height), (320, 180));
+                    assert_eq!((tex_width, tex_height), (320, 180));
+                    assert!(!rgba.is_empty());
+                }
+                other => panic!("expected video preview, got {other:?}"),
+            }
+        }
     }
 }

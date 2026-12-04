@@ -7,8 +7,9 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use glaza_platform::{
     fs_meta::{default_app_for_path, format_system_time_meta, format_unix_perms},
-    is_disk_image_path, is_image_metadata_path, read_disk_image_metadata_rows,
-    read_image_metadata_rows,
+    is_disk_image_path, is_image_metadata_path, is_svg_path, is_video_path,
+    read_disk_image_metadata_rows, read_image_metadata_rows, read_svg_metadata_rows,
+    read_video_probe,
 };
 use std::{fs, path::Path};
 
@@ -70,7 +71,9 @@ pub fn read_metadata(path_str: &str, perm_hint: Option<&str>) -> Result<FileMeta
         short_sha256_file(path).ok()
     };
 
-    let image_rows = if !is_dir && is_image_metadata_path(path) {
+    let image_rows = if !is_dir && is_svg_path(path) {
+        read_svg_metadata_rows(path)
+    } else if !is_dir && is_image_metadata_path(path) {
         let mut rows = read_image_metadata_rows(path);
         if rows.is_empty()
             && let Ok((w, h)) = image::image_dimensions(path)
@@ -82,6 +85,12 @@ pub fn read_metadata(path_str: &str, perm_hint: Option<&str>) -> Result<FileMeta
             ));
         }
         rows
+    } else {
+        Vec::new()
+    };
+
+    let video_rows = if !is_dir && is_video_path(path) {
+        read_video_probe(path).map(|p| p.rows).unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -102,6 +111,7 @@ pub fn read_metadata(path_str: &str, perm_hint: Option<&str>) -> Result<FileMeta
         opens_with,
         checksum,
         image_rows,
+        video_rows,
         disk_image_rows,
     })
 }
