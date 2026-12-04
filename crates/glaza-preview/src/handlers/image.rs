@@ -1,9 +1,10 @@
-//! Image decoding and downscaling preview handler.
+//! Image decoding and downscaling preview handler (including HEIC/HEIF via platform ImageIO).
 
 use crate::{
     loader::is_cancelled,
     model::{MAX_IMAGE_BYTES, MAX_PREVIEW_IMAGE_DIM, PreviewData},
 };
+use glaza_platform::decode_image_with_platform;
 use std::{fs, path::Path, sync::atomic::AtomicU64};
 
 /// Decodes and optionally downscales an image file for preview, returning `None` if unsupported or unreadable.
@@ -21,6 +22,17 @@ pub(crate) fn is_supported_image_within_limit(path: &Path, total_bytes: u64, max
     image_mime(path).is_some() && total_bytes <= max_bytes
 }
 
+fn prefers_platform_decoder(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "heic" | "heif" | "hif" | "avif" | "tif" | "tiff"
+            )
+        })
+}
+
 /// Decodes and optionally downscales an image file up to `max_bytes`.
 pub fn read_image_preview_with_limit(
     path: &Path,
@@ -36,38 +48,72 @@ pub fn read_image_preview_with_limit(
     if is_cancelled(seq, latest_seq) {
         return Some(PreviewData::Cancelled);
     }
+
+    if prefers_platform_decoder(path) {
+        let dec = decode_image_with_platform(path, MAX_PREVIEW_IMAGE_DIM)?;
+        if is_cancelled(seq, latest_seq) {
+            return Some(PreviewData::Cancelled);
+        }
+        return Some(PreviewData::Image {
+            mime: mime.to_owned(),
+            orig_width: dec.orig_width,
+            orig_height: dec.orig_height,
+            tex_width: dec.tex_width,
+            tex_height: dec.tex_height,
+            rgba: dec.rgba,
+            total_bytes,
+        });
+    }
+
     let bytes = fs::read(path).ok()?;
     if is_cancelled(seq, latest_seq) {
         return Some(PreviewData::Cancelled);
     }
-    let decoded = image::load_from_memory(&bytes).ok()?;
+    if let Ok(decoded) = image::load_from_memory(&bytes) {
+        if is_cancelled(seq, latest_seq) {
+            return Some(PreviewData::Cancelled);
+        }
+        let orig_width = decoded.width() as usize;
+        let orig_height = decoded.height() as usize;
+        let scaled =
+            if decoded.width() > MAX_PREVIEW_IMAGE_DIM || decoded.height() > MAX_PREVIEW_IMAGE_DIM
+            {
+                decoded.resize(
+                    MAX_PREVIEW_IMAGE_DIM,
+                    MAX_PREVIEW_IMAGE_DIM,
+                    image::imageops::FilterType::Triangle,
+                )
+            } else {
+                decoded
+            };
+        if is_cancelled(seq, latest_seq) {
+            return Some(PreviewData::Cancelled);
+        }
+        let rgba = scaled.to_rgba8();
+        let (tex_width, tex_height) = (rgba.width() as usize, rgba.height() as usize);
+        return Some(PreviewData::Image {
+            mime: mime.to_owned(),
+            orig_width,
+            orig_height,
+            tex_width,
+            tex_height,
+            rgba: rgba.into_raw(),
+            total_bytes,
+        });
+    }
+
+    // Fallback to OS ImageIO (e.g. CMYK JPEG or extended formats).
+    let dec = decode_image_with_platform(path, MAX_PREVIEW_IMAGE_DIM)?;
     if is_cancelled(seq, latest_seq) {
         return Some(PreviewData::Cancelled);
     }
-    let orig_width = decoded.width() as usize;
-    let orig_height = decoded.height() as usize;
-    let scaled = if decoded.width() > MAX_PREVIEW_IMAGE_DIM || decoded.height() > MAX_PREVIEW_IMAGE_DIM
-    {
-        decoded.resize(
-            MAX_PREVIEW_IMAGE_DIM,
-            MAX_PREVIEW_IMAGE_DIM,
-            image::imageops::FilterType::Triangle,
-        )
-    } else {
-        decoded
-    };
-    if is_cancelled(seq, latest_seq) {
-        return Some(PreviewData::Cancelled);
-    }
-    let rgba = scaled.to_rgba8();
-    let (tex_width, tex_height) = (rgba.width() as usize, rgba.height() as usize);
     Some(PreviewData::Image {
         mime: mime.to_owned(),
-        orig_width,
-        orig_height,
-        tex_width,
-        tex_height,
-        rgba: rgba.into_raw(),
+        orig_width: dec.orig_width,
+        orig_height: dec.orig_height,
+        tex_width: dec.tex_width,
+        tex_height: dec.tex_height,
+        rgba: dec.rgba,
         total_bytes,
     })
 }
@@ -81,6 +127,9 @@ fn image_mime(path: &Path) -> Option<&'static str> {
         "webp" => Some("image/webp"),
         "bmp" => Some("image/bmp"),
         "ico" => Some("image/x-icon"),
+        "heic" | "heif" | "hif" => Some("image/heic"),
+        "avif" => Some("image/avif"),
+        "tif" | "tiff" => Some("image/tiff"),
         _ => None,
     }
 }

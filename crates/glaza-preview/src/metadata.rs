@@ -5,7 +5,11 @@ use crate::{
     sha256::short_sha256_file,
 };
 use anyhow::{Context, Result, ensure};
-use glaza_platform::fs_meta::{default_app_for_path, format_system_time_meta, format_unix_perms};
+use glaza_platform::{
+    fs_meta::{default_app_for_path, format_system_time_meta, format_unix_perms},
+    is_disk_image_path, is_image_metadata_path, read_disk_image_metadata_rows,
+    read_image_metadata_rows,
+};
 use std::{fs, path::Path};
 
 /// Reads file or directory metadata for an absolute path.
@@ -66,6 +70,28 @@ pub fn read_metadata(path_str: &str, perm_hint: Option<&str>) -> Result<FileMeta
         short_sha256_file(path).ok()
     };
 
+    let image_rows = if !is_dir && is_image_metadata_path(path) {
+        let mut rows = read_image_metadata_rows(path);
+        if rows.is_empty()
+            && let Ok((w, h)) = image::image_dimensions(path)
+        {
+            rows.push(("DIMENSIONS".to_owned(), format!("{w}×{h}")));
+            rows.push((
+                "MEGAPIXELS".to_owned(),
+                format!("{:.1} MP", (w as f64 * h as f64) / 1_000_000.0),
+            ));
+        }
+        rows
+    } else {
+        Vec::new()
+    };
+
+    let disk_image_rows = if !is_dir && is_disk_image_path(path) {
+        read_disk_image_metadata_rows(path)
+    } else {
+        Vec::new()
+    };
+
     Ok(FileMetadata {
         kind,
         size_text,
@@ -75,6 +101,8 @@ pub fn read_metadata(path_str: &str, perm_hint: Option<&str>) -> Result<FileMeta
         perms,
         opens_with,
         checksum,
+        image_rows,
+        disk_image_rows,
     })
 }
 

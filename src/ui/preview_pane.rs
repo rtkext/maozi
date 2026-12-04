@@ -40,8 +40,8 @@ pub(crate) fn draw_shared_preview(
 
     let total_body = Rect::from_min_max(Pos2::new(rect.left(), hdr_rect.bottom()), rect.max);
     let collapsed_meta_h = 24.0;
-    let expanded_meta_h = (total_body.height() * 0.34)
-        .clamp(160.0, 260.0)
+    let expanded_meta_h = (total_body.height() * 0.42)
+        .clamp(170.0, 320.0)
         .min((total_body.height() - 80.0).max(0.0));
     let meta_h = if !app.preview.show_metadata {
         if total_body.height() >= 110.0 {
@@ -648,6 +648,10 @@ pub(crate) fn draw_metadata_section(
     inner_ui.horizontal(|ui| {
         let heading = if !expanded {
             "▶ METADATA"
+        } else if meta.is_some_and(|m| !m.image_rows.is_empty()) {
+            "▼ IMAGE & FILE"
+        } else if meta.is_some_and(|m| !m.disk_image_rows.is_empty()) {
+            "▼ DISK IMAGE & FILE"
         } else if entry.dir {
             "▼ FOLDER"
         } else {
@@ -735,6 +739,28 @@ pub(crate) fn draw_metadata_section(
         .id_salt("preview_meta_scroll")
         .auto_shrink([false, false])
         .show(&mut inner_ui, |ui| {
+            if let Some(m) = meta {
+                draw_meta_kv_subsection(
+                    ui,
+                    "preview_meta_image_grid",
+                    "IMAGE",
+                    label_w,
+                    &m.image_rows,
+                    &t,
+                );
+                draw_meta_kv_subsection(
+                    ui,
+                    "preview_meta_disk_grid",
+                    "DISK IMAGE",
+                    label_w,
+                    &m.disk_image_rows,
+                    &t,
+                );
+            }
+            if meta.is_some_and(|m| !m.image_rows.is_empty() || !m.disk_image_rows.is_empty()) {
+                draw_meta_subsection_divider(ui, if entry.dir { "FOLDER" } else { "FILE" }, &t);
+                ui.add_space(2.0);
+            }
             egui::Grid::new("preview_meta_grid")
                 .num_columns(2)
                 .spacing([12.0, 3.0])
@@ -791,5 +817,166 @@ pub(crate) fn draw_metadata_section(
 
     if open_from_meta {
         app.open_with_modal(entry);
+    }
+}
+
+fn draw_meta_kv_subsection(
+    ui: &mut Ui,
+    grid_id: &str,
+    title: &str,
+    label_w: f32,
+    rows: &[(String, String)],
+    t: &UiTheme,
+) {
+    if rows.is_empty() {
+        return;
+    }
+    draw_meta_subsection_divider(ui, title, t);
+    ui.add_space(2.0);
+    egui::Grid::new(grid_id)
+        .num_columns(2)
+        .spacing([12.0, 3.0])
+        .min_col_width(label_w)
+        .show(ui, |ui| {
+            for (k, v) in rows {
+                meta_row(ui, label_w, k, v, t);
+            }
+        });
+    ui.add_space(6.0);
+}
+
+fn draw_meta_subsection_divider(ui: &mut Ui, title: &str, t: &UiTheme) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(title)
+                .monospace()
+                .size(10.5)
+                .strong()
+                .color(t.text_muted),
+        );
+        let avail = ui.available_rect_before_wrap();
+        if avail.width() > 8.0 {
+            let y = avail.center().y;
+            ui.painter().line_segment(
+                [Pos2::new(avail.left() + 6.0, y), Pos2::new(avail.right(), y)],
+                Stroke::new(1.0, t.border),
+            );
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::draw_metadata_section;
+    use crate::app::GlazaApp;
+    use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+    use glaza_preview::FileMetadata;
+    use glaza_yazi::Entry;
+    use glaza_yazi_config::{GlazaConfig, YaziConfig};
+    use std::sync::Arc;
+
+    #[test]
+    fn metadata_section_renders_image_and_disk_sections_and_toggles_cleanly() {
+        let ctx = egui::Context::default();
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+        let mut app = GlazaApp::from_loaded(
+            &ctx,
+            runtime,
+            None,
+            YaziConfig::default(),
+            GlazaConfig::default(),
+        );
+        let entry = Entry {
+            name: "photo.heic".to_owned(),
+            path: "/tmp/photo.heic".to_owned(),
+            dir: false,
+            hidden: false,
+            link: false,
+            link_to: None,
+            exec: false,
+            size: 1024,
+            mtime: None,
+            btime: None,
+            perm: None,
+            owner: None,
+            badge: None,
+        };
+        let meta = FileMetadata {
+            kind: "heic".to_owned(),
+            size_text: "1.0KB".to_owned(),
+            created: "07.06.2026".to_owned(),
+            modified: "07.06.2026".to_owned(),
+            path: "/tmp/photo.heic".to_owned(),
+            perms: "rw-r--r--".to_owned(),
+            opens_with: None,
+            checksum: None,
+            image_rows: vec![
+                ("DIMENSIONS".to_owned(), "4284×5712".to_owned()),
+                ("ASPECT RATIO".to_owned(), "3:4".to_owned()),
+            ],
+            disk_image_rows: vec![("FORMAT".to_owned(), "UDZO".to_owned())],
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 240.0));
+        assert!(app.preview.show_metadata);
+
+        // Render expanded and click toggle header at top-left `(24, 12)` to collapse.
+        let run = |app: &mut GlazaApp, events: Vec<Event>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 300.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                draw_metadata_section(app, ui, rect, &entry, Some(&meta));
+            });
+            out.textures_delta.clear();
+        };
+
+        run(&mut app, Vec::new());
+        let click_pos = Pos2::new(28.0, 12.0);
+        run(&mut app, vec![Event::PointerMoved(click_pos)]);
+        run(
+            &mut app,
+            vec![
+                Event::PointerButton {
+                    pos: click_pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+                Event::PointerButton {
+                    pos: click_pos,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        assert!(!app.preview.show_metadata);
+
+        // Click again on collapsed header to expand back.
+        run(
+            &mut app,
+            vec![
+                Event::PointerButton {
+                    pos: click_pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+                Event::PointerButton {
+                    pos: click_pos,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        assert!(app.preview.show_metadata);
     }
 }

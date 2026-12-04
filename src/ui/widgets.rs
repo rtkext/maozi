@@ -37,9 +37,16 @@ pub(crate) fn paint_entry_icon(
         t.cyan
     } else if matches!(ext.as_str(), "json" | "jsonc" | "toml" | "yaml" | "yml" | "rs") {
         t.amber
-    } else if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico") {
+    } else if matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "heic" | "heif" | "hif"
+            | "avif" | "tif" | "tiff"
+    ) {
         t.image_fg
-    } else if matches!(ext.as_str(), "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z") {
+    } else if matches!(
+        ext.as_str(),
+        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "dmg" | "iso" | "img"
+    ) {
         t.red
     } else if matches!(ext.as_str(), "mp4" | "mov" | "mkv" | "mp3" | "wav" | "flac") {
         t.purple

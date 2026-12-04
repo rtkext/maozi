@@ -129,7 +129,12 @@ pub fn guess_mime_for_path(path: &std::path::Path, is_dir: bool) -> Option<&'sta
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
+        "heic" | "heif" | "hif" => "image/heic",
+        "avif" => "image/avif",
+        "tif" | "tiff" => "image/tiff",
         "svg" => "image/svg+xml",
+        "dmg" => "application/x-apple-diskimage",
+        "iso" => "application/x-iso9660-image",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
         "flac" => "audio/flac",
@@ -160,6 +165,8 @@ pub struct FileMetadata {
     pub perms: String,
     pub opens_with: Option<String>,
     pub checksum: Option<String>,
+    pub image_rows: Vec<(String, String)>,
+    pub disk_image_rows: Vec<(String, String)>,
 }
 
 /// Single match from a filename or content search.

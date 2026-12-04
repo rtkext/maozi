@@ -167,5 +167,28 @@ mod tests {
             .unwrap(),
             PreviewData::Image { .. }
         ));
+
+        // Extended image metadata and HEIC/disk image MIME recognition.
+        let img_meta = read_metadata(img_path.to_str().unwrap(), None).unwrap();
+        assert!(
+            img_meta
+                .image_rows
+                .iter()
+                .any(|(k, v)| k == "DIMENSIONS" && v == "1800×900")
+        );
+        assert!(
+            img_meta
+                .image_rows
+                .iter()
+                .any(|(k, v)| k == "ASPECT RATIO" && v == "2:1")
+        );
+        assert_eq!(
+            crate::guess_mime_for_path(std::path::Path::new("/tmp/pic.HEIC"), false),
+            Some("image/heic")
+        );
+        assert_eq!(
+            crate::guess_mime_for_path(std::path::Path::new("/tmp/app.dmg"), false),
+            Some("application/x-apple-diskimage")
+        );
     }
 }
