@@ -12,6 +12,16 @@ pub struct DecodedPlatformImage {
     pub rgba: Vec<u8>,
 }
 
+/// Probed video stream dimensions, summary fields, and structured `VIDEO` metadata rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VideoProbe {
+    pub width: usize,
+    pub height: usize,
+    pub codec: Option<String>,
+    pub duration_text: Option<String>,
+    pub rows: Vec<(String, String)>,
+}
+
 /// Returns `true` if `path` has a disk image extension supported for metadata inspection.
 pub fn is_disk_image_path(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
@@ -21,6 +31,37 @@ pub fn is_disk_image_path(path: &Path) -> bool {
         ext.to_ascii_lowercase().as_str(),
         "dmg" | "iso" | "img" | "sparseimage" | "sparsebundle" | "cdr" | "toast"
     )
+}
+
+/// Returns `true` if `path` is an SVG vector image.
+pub fn is_svg_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "svg" | "svgz"))
+}
+
+/// Returns the MIME type if `path` has a supported video extension (`mov`, `mp4`, `mkv`, etc.).
+pub fn video_mime(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "mov" => Some("video/quicktime"),
+        "mp4" | "m4v" => Some("video/mp4"),
+        "mkv" => Some("video/x-matroska"),
+        "webm" => Some("video/webm"),
+        "avi" => Some("video/x-msvideo"),
+        "flv" => Some("video/x-flv"),
+        "wmv" => Some("video/x-ms-wmv"),
+        "ts" | "mts" | "m2ts" => Some("video/mp2t"),
+        "3gp" => Some("video/3gpp"),
+        "ogv" => Some("video/ogg"),
+        "mpg" | "mpeg" => Some("video/mpeg"),
+        _ => None,
+    }
+}
+
+/// Returns `true` if `path` has a supported video extension.
+pub fn is_video_path(path: &Path) -> bool {
+    video_mime(path).is_some()
 }
 
 /// Returns `true` if `path` is an image extension for which extended metadata should be extracted.
@@ -49,6 +90,9 @@ pub fn is_image_metadata_path(path: &Path) -> bool {
             | "arw"
             | "raf"
             | "rw2"
+            | "orf"
+            | "pef"
+            | "srw"
     )
 }
 
@@ -190,6 +234,391 @@ fn gcd_usize(mut a: usize, mut b: usize) -> usize {
         b = r;
     }
     a.max(1)
+}
+
+fn find_tool_bin(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for dir in std::env::split_paths(&path).chain([
+        std::path::PathBuf::from("/opt/homebrew/bin"),
+        std::path::PathBuf::from("/usr/local/bin"),
+        std::path::PathBuf::from("/usr/bin"),
+    ]) {
+        let cand = dir.join(name);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn qlmanage_thumbnail_png(path: &Path, max_dim: u32) -> Option<Vec<u8>> {
+    let dir = tempfile::tempdir().ok()?;
+    let status = std::process::Command::new("qlmanage")
+        .arg("-t")
+        .arg("-s")
+        .arg(max_dim.to_string())
+        .arg("-o")
+        .arg(dir.path())
+        .arg(path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .ok()?;
+    if !status.success() {
+        return None;
+    }
+    let name = path.file_name()?.to_str()?;
+    let direct = dir.path().join(format!("{name}.png"));
+    if direct.is_file() {
+        return std::fs::read(direct).ok();
+    }
+    for entry in std::fs::read_dir(dir.path()).ok()?.flatten() {
+        if entry
+            .path()
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        {
+            return std::fs::read(entry.path()).ok();
+        }
+    }
+    None
+}
+
+/// Rasterizes an SVG file to PNG bytes (`rsvg-convert` preferred, `qlmanage -t` fallback on macOS).
+pub fn render_svg_to_png_bytes(path: &Path, max_dim: u32) -> Option<Vec<u8>> {
+    if let Some(rsvg) = find_tool_bin("rsvg-convert")
+        && let Ok(out) = std::process::Command::new(rsvg)
+            .args([
+                "-a",
+                "-w",
+                &max_dim.to_string(),
+                "-h",
+                &max_dim.to_string(),
+                "-f",
+                "png",
+            ])
+            .arg(path)
+            .output()
+        && out.status.success()
+        && !out.stdout.is_empty()
+    {
+        return Some(out.stdout);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(bytes) = qlmanage_thumbnail_png(path, max_dim) {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
+/// Extracts intrinsic SVG width/height from `width`/`height` or `viewBox` attributes.
+pub fn parse_svg_dimensions_str(svg: &str) -> Option<(usize, usize)> {
+    let start = svg.find("<svg")?;
+    let tag_end = svg[start..].find('>')? + start;
+    let tag = &svg[start..tag_end];
+
+    let parse_attr = |attr: &str| -> Option<f64> {
+        let needle = format!("{attr}=");
+        let idx = tag.find(&needle)?;
+        let rest = &tag[idx + needle.len()..];
+        let quote = rest.chars().next()?;
+        if quote != '"' && quote != '\'' {
+            return None;
+        }
+        let inner = &rest[1..];
+        let end = inner.find(quote)?;
+        let raw = inner[..end].trim();
+        let num_str = raw.trim_end_matches("px").trim();
+        num_str.parse::<f64>().ok().filter(|v| *v > 0.0)
+    };
+
+    if let (Some(w), Some(h)) = (parse_attr("width"), parse_attr("height")) {
+        return Some((w.round() as usize, h.round() as usize));
+    }
+
+    let vb_idx = tag.find("viewBox=")?;
+    let rest = &tag[vb_idx + "viewBox=".len()..];
+    let quote = rest.chars().next()?;
+    let inner = &rest[1..];
+    let end = inner.find(quote)?;
+    let nums: Vec<f64> = inner[..end]
+        .split([' ', ',', '\t', '\n', '\r'])
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse::<f64>().ok())
+        .collect();
+    if nums.len() == 4 && nums[2] > 0.0 && nums[3] > 0.0 {
+        return Some((nums[2].round() as usize, nums[3].round() as usize));
+    }
+    None
+}
+
+/// Reads metadata rows for an SVG file (`DIMENSIONS`, `ASPECT RATIO`, `FORMAT`).
+pub fn read_svg_metadata_rows(path: &Path) -> Vec<(String, String)> {
+    let mut rows = vec![("FORMAT".to_owned(), "SVG · Scalable Vector Graphics".to_owned())];
+    if let Ok(content) = std::fs::read_to_string(path)
+        && let Some((w, h)) = parse_svg_dimensions_str(&content)
+        && w > 0
+        && h > 0
+    {
+        rows.insert(0, ("DIMENSIONS".to_owned(), format!("{w}×{h}")));
+        let g = gcd_usize(w, h);
+        rows.insert(1, ("ASPECT RATIO".to_owned(), format!("{}:{}", w / g, h / g)));
+    }
+    rows
+}
+
+/// Extracts the first video frame as PNG bytes (`ffmpeg` preferred, `qlmanage -t` fallback on macOS).
+pub fn extract_video_first_frame_png(path: &Path, max_dim: u32) -> Option<Vec<u8>> {
+    if let Some(ffmpeg) = find_tool_bin("ffmpeg") {
+        let vf = format!(
+            "scale='if(gte(iw,ih),min({max_dim},iw),-1)':'if(lt(iw,ih),min({max_dim},ih),-1)'"
+        );
+        if let Ok(out) = std::process::Command::new(ffmpeg)
+            .args(["-v", "error", "-nostdin", "-i"])
+            .arg(path)
+            .args([
+                "-frames:v",
+                "1",
+                "-vf",
+                &vf,
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "png",
+                "-",
+            ])
+            .output()
+            && out.status.success()
+            && !out.stdout.is_empty()
+        {
+            return Some(out.stdout);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(bytes) = qlmanage_thumbnail_png(path, max_dim) {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
+fn format_duration_text(seconds: f64) -> String {
+    if seconds <= 0.0 {
+        return "0.0 s".to_owned();
+    }
+    if seconds < 10.0 {
+        return format!("{seconds:.1} s");
+    }
+    let total = seconds.round() as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// Parses `ffprobe -show_entries ...` key=value output (`[STREAM]` / `[FORMAT]` blocks) into [`VideoProbe`].
+pub fn parse_ffprobe_output(text: &str) -> VideoProbe {
+    let mut cur_type: Option<String> = None;
+    let mut cur_codec: Option<String> = None;
+    let mut cur_w: Option<usize> = None;
+    let mut cur_h: Option<usize> = None;
+    let mut cur_fps: Option<String> = None;
+    let mut cur_sr: Option<String> = None;
+    let mut cur_ch: Option<String> = None;
+
+    let mut width = 0usize;
+    let mut height = 0usize;
+    let mut v_codec: Option<String> = None;
+    let mut v_fps: Option<String> = None;
+    let mut a_desc: Option<String> = None;
+    let mut duration_sec: Option<f64> = None;
+    let mut bitrate_bps: Option<u64> = None;
+    let mut format_name: Option<String> = None;
+
+    let flush_stream = |st: &mut Option<String>,
+                        codec: &mut Option<String>,
+                        w: &mut Option<usize>,
+                        h: &mut Option<usize>,
+                        fps: &mut Option<String>,
+                        sr: &mut Option<String>,
+                        ch: &mut Option<String>,
+                        width: &mut usize,
+                        height: &mut usize,
+                        v_codec: &mut Option<String>,
+                        v_fps: &mut Option<String>,
+                        a_desc: &mut Option<String>| {
+        match st.as_deref() {
+            Some("video") if *width == 0 => {
+                *width = w.unwrap_or(0);
+                *height = h.unwrap_or(0);
+                *v_codec = codec.take();
+                *v_fps = fps.take();
+            }
+            Some("audio") if a_desc.is_none() => {
+                let mut parts = Vec::new();
+                if let Some(c) = codec.take() {
+                    parts.push(c);
+                }
+                if let Some(rate) = sr.take() {
+                    parts.push(format!("{rate} Hz"));
+                }
+                if let Some(chs) = ch.take() {
+                    parts.push(format!("{chs} ch"));
+                }
+                if !parts.is_empty() {
+                    *a_desc = Some(parts.join(" · "));
+                }
+            }
+            _ => {}
+        }
+        *st = None;
+        *codec = None;
+        *w = None;
+        *h = None;
+        *fps = None;
+        *sr = None;
+        *ch = None;
+    };
+
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line == "[STREAM]" || line == "[/STREAM]" || line == "[FORMAT]" || line == "[/FORMAT]" {
+            flush_stream(
+                &mut cur_type,
+                &mut cur_codec,
+                &mut cur_w,
+                &mut cur_h,
+                &mut cur_fps,
+                &mut cur_sr,
+                &mut cur_ch,
+                &mut width,
+                &mut height,
+                &mut v_codec,
+                &mut v_fps,
+                &mut a_desc,
+            );
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let v = v.trim();
+        if v.is_empty() || v == "N/A" {
+            continue;
+        }
+        match k {
+            "codec_type" => cur_type = Some(v.to_owned()),
+            "codec_name" => cur_codec = Some(v.to_owned()),
+            "width" => cur_w = v.parse::<usize>().ok(),
+            "height" => cur_h = v.parse::<usize>().ok(),
+            "avg_frame_rate" => cur_fps = Some(v.to_owned()),
+            "sample_rate" => cur_sr = Some(v.to_owned()),
+            "channels" => cur_ch = Some(v.to_owned()),
+            "duration" if duration_sec.is_none() => duration_sec = v.parse::<f64>().ok(),
+            "bit_rate" if bitrate_bps.is_none() => bitrate_bps = v.parse::<u64>().ok(),
+            "format_name" if format_name.is_none() => format_name = Some(v.to_owned()),
+            _ => {}
+        }
+    }
+    flush_stream(
+        &mut cur_type,
+        &mut cur_codec,
+        &mut cur_w,
+        &mut cur_h,
+        &mut cur_fps,
+        &mut cur_sr,
+        &mut cur_ch,
+        &mut width,
+        &mut height,
+        &mut v_codec,
+        &mut v_fps,
+        &mut a_desc,
+    );
+
+    let duration_text = duration_sec.map(format_duration_text);
+    let mut rows = Vec::new();
+    if width > 0 && height > 0 {
+        rows.push(("DIMENSIONS".to_owned(), format!("{width}×{height}")));
+        let g = gcd_usize(width, height);
+        rows.push(("ASPECT RATIO".to_owned(), format!("{}:{}", width / g, height / g)));
+    }
+    if let Some(dur) = &duration_text {
+        rows.push(("DURATION".to_owned(), dur.clone()));
+    }
+    if let Some(c) = &v_codec {
+        rows.push(("VIDEO CODEC".to_owned(), c.to_uppercase()));
+    }
+    if let Some(fps_raw) = v_fps
+        && let Some((num, den)) = fps_raw.split_once('/')
+        && let (Ok(n), Ok(d)) = (num.parse::<f64>(), den.parse::<f64>())
+        && d > 0.0
+    {
+        let fps = n / d;
+        if fps > 0.0 {
+            let txt = if (fps - fps.round()).abs() < 0.05 {
+                format!("{} fps", fps.round() as u64)
+            } else {
+                format!("{fps:.2} fps")
+            };
+            rows.push(("FRAME RATE".to_owned(), txt));
+        }
+    }
+    if let Some(audio) = a_desc {
+        rows.push(("AUDIO".to_owned(), audio));
+    }
+    if let Some(bps) = bitrate_bps {
+        let mbps = bps as f64 / 1_000_000.0;
+        let txt = if mbps >= 1.0 {
+            format!("{mbps:.1} Mbps")
+        } else {
+            format!("{} kbps", (bps / 1000).max(1))
+        };
+        rows.push(("BITRATE".to_owned(), txt));
+    }
+    if let Some(fmt) = format_name {
+        rows.push(("CONTAINER".to_owned(), fmt));
+    }
+
+    VideoProbe {
+        width,
+        height,
+        codec: v_codec,
+        duration_text,
+        rows,
+    }
+}
+
+/// Probes video dimensions, codec, duration, and metadata rows using `ffprobe`.
+pub fn read_video_probe(path: &Path) -> Option<VideoProbe> {
+    let ffprobe = find_tool_bin("ffprobe")?;
+    let out = std::process::Command::new(ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,codec_name,width,height,avg_frame_rate,sample_rate,channels",
+            "-show_entries",
+            "format=format_name,duration,bit_rate",
+            "-of",
+            "default",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    Some(parse_ffprobe_output(&stdout))
 }
 
 #[cfg(target_os = "macos")]
@@ -908,5 +1337,47 @@ Format Description: UDIF read-only compressed (zlib)
         let rows = super::read_image_metadata_rows(&bmp);
         assert!(rows.iter().any(|(k, v)| k == "DIMENSIONS" && v == "1×1"));
         assert!(rows.iter().any(|(k, v)| k == "ASPECT RATIO" && v == "1:1"));
+    }
+
+    #[test]
+    fn parses_svg_dimensions_and_ffprobe_video_metadata() {
+        let svg_wh = r#"<svg xmlns="http://www.w3.org/2000/svg" width="240px" height="120px">"#;
+        assert_eq!(super::parse_svg_dimensions_str(svg_wh), Some((240, 120)));
+
+        let svg_vb = r#"<svg viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg">"#;
+        assert_eq!(super::parse_svg_dimensions_str(svg_vb), Some((1920, 1080)));
+
+        assert!(super::is_video_path(Path::new("/tmp/clip.MOV")));
+        assert!(super::is_video_path(Path::new("/tmp/movie.mkv")));
+        assert!(super::is_svg_path(Path::new("/tmp/logo.SVG")));
+        assert!(super::is_image_metadata_path(Path::new("/tmp/raw.DNG")));
+
+        let probe_txt = "\
+[STREAM]
+codec_name=h264
+codec_type=video
+width=1920
+height=1080
+avg_frame_rate=60/1
+[/STREAM]
+[STREAM]
+codec_name=aac
+codec_type=audio
+sample_rate=48000
+channels=2
+[/STREAM]
+[FORMAT]
+format_name=mov,mp4,m4a
+duration=14.200000
+bit_rate=12400000
+[/FORMAT]
+";
+        let probe = super::parse_ffprobe_output(probe_txt);
+        assert_eq!((probe.width, probe.height), (1920, 1080));
+        assert_eq!(probe.codec.as_deref(), Some("h264"));
+        assert_eq!(probe.duration_text.as_deref(), Some("0:14"));
+        assert!(probe.rows.iter().any(|(k, v)| k == "DIMENSIONS" && v == "1920×1080"));
+        assert!(probe.rows.iter().any(|(k, v)| k == "FRAME RATE" && v == "60 fps"));
+        assert!(probe.rows.iter().any(|(k, v)| k == "AUDIO" && v == "aac · 48000 Hz · 2 ch"));
     }
 }
