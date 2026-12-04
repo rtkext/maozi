@@ -196,16 +196,22 @@ pub(crate) fn draw_pane_panel(
 
     let scroll_to_cursor = app.workspace.panes[pane_id].scroll_to_cursor;
     app.workspace.panes[pane_id].scroll_to_cursor = false;
+    let cur_scroll_y = app.workspace.panes[pane_id].scroll_offset_y;
+    let prev_viewport_h = app.workspace.panes[pane_id].viewport_h;
 
-    let action_after = draw_pane_rows(
+    let (action_after, next_scroll_y, next_viewport_h) = draw_pane_rows(
         &mut list_ui,
         pane_id,
         &snap,
         &visible,
         is_active,
         scroll_to_cursor,
+        cur_scroll_y,
+        prev_viewport_h,
         &t,
     );
+    app.workspace.panes[pane_id].scroll_offset_y = next_scroll_y;
+    app.workspace.panes[pane_id].viewport_h = next_viewport_h;
 
     // Right-click on empty area
     if list_ui.input(|i| i.pointer.secondary_clicked())
@@ -289,6 +295,7 @@ fn draw_pane_header(
     }
 }
 
+#[expect(clippy::too_many_arguments)]
 fn draw_pane_rows(
     list_ui: &mut Ui,
     pane_id: usize,
@@ -296,20 +303,44 @@ fn draw_pane_rows(
     visible: &[(usize, Entry)],
     is_active: bool,
     scroll_to_cursor: bool,
+    cur_scroll_y: f32,
+    prev_viewport_h: f32,
     t: &UiTheme,
-) -> Option<ListInteraction> {
+) -> (Option<ListInteraction>, f32, f32) {
     let selected_set: HashSet<&str> = snap.selected.iter().map(String::as_str).collect();
     let yanked_set: HashSet<&str> = snap.yanked.paths.iter().map(String::as_str).collect();
     let is_cut = snap.yanked.is_cut;
     let linemode = snap.pref.linemode.as_str();
     let cursor = snap.cursor;
     let row_h = t.row_height;
+    let row_step = row_h + list_ui.spacing().item_spacing.y;
+    let viewport_h = if prev_viewport_h > 1.0 {
+        prev_viewport_h
+    } else {
+        list_ui.available_height()
+    };
     let mut action_after: Option<ListInteraction> = None;
 
-    ScrollArea::vertical()
+    let mut scroll = ScrollArea::vertical()
         .id_salt(("pane_scroll", pane_id))
-        .auto_shrink([false, false])
-        .show_rows(list_ui, row_h, visible.len(), |ui, range| {
+        .auto_shrink([false, false]);
+    if scroll_to_cursor
+        && let Some(vis_idx) = visible.iter().position(|(orig_idx, _)| *orig_idx == cursor)
+    {
+        let target_y = compute_scroll_offset_for_row(
+            cur_scroll_y,
+            viewport_h,
+            vis_idx,
+            row_step,
+            row_h,
+            visible.len(),
+        );
+        if (target_y - cur_scroll_y).abs() > 0.5 {
+            scroll = scroll.vertical_scroll_offset(target_y);
+        }
+    }
+
+    let out = scroll.show_rows(list_ui, row_h, visible.len(), |ui, range| {
             for vis_idx in range {
                 let (orig_idx, entry) = &visible[vis_idx];
                 let is_hovered_cursor = *orig_idx == cursor;
@@ -320,9 +351,6 @@ fn draw_pane_rows(
                     Vec2::new(ui.available_width(), row_h),
                     Sense::click(),
                 );
-                if scroll_to_cursor && is_hovered_cursor {
-                    ui.scroll_to_rect(row_rect, None);
-                }
 
                 let pill_rect = row_rect.shrink2(Vec2::new(3.0, 1.0));
                 if is_hovered_cursor {
@@ -462,7 +490,36 @@ fn draw_pane_rows(
             }
         });
 
-    action_after
+    (
+        action_after,
+        out.state.clamped_offset().y,
+        out.inner_rect.height(),
+    )
+}
+
+fn compute_scroll_offset_for_row(
+    cur_offset: f32,
+    viewport_h: f32,
+    row_idx: usize,
+    row_step: f32,
+    row_h: f32,
+    total_rows: usize,
+) -> f32 {
+    if total_rows == 0 || viewport_h <= 0.0 {
+        return 0.0;
+    }
+    let spacing_y = (row_step - row_h).max(0.0);
+    let content_h = (total_rows as f32 * row_step - spacing_y).max(0.0);
+    let max_offset = (content_h - viewport_h).max(0.0);
+    let row_top = row_idx as f32 * row_step;
+    let row_bottom = row_top + row_h;
+    if row_top < cur_offset {
+        row_top.clamp(0.0, max_offset)
+    } else if row_bottom > cur_offset + viewport_h {
+        (row_bottom - viewport_h).clamp(0.0, max_offset)
+    } else {
+        cur_offset.clamp(0.0, max_offset)
+    }
 }
 
 fn handle_list_interaction(
@@ -524,5 +581,138 @@ fn handle_list_interaction(
                 pos,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compute_scroll_offset_for_row, draw_pane_panel};
+    use crate::app::GlazaApp;
+    use eframe::egui::{self, Event, Key, Modifiers, Pos2, RawInput, Rect, Vec2};
+    use glaza_yazi::{Entry, Snapshot};
+    use glaza_yazi_config::{GlazaConfig, YaziConfig};
+    use std::sync::Arc;
+
+    #[test]
+    fn scroll_offset_tracks_up_down_top_and_bottom_outside_viewport() {
+        let row_h = 20.0;
+        let row_step = 24.0;
+        let vp_h = 200.0;
+        let total = 100;
+
+        // Jump to bottom (`G`): row 99 jumps well past viewport -> aligns bottom to vp.
+        let at_bot = compute_scroll_offset_for_row(0.0, vp_h, 99, row_step, row_h, total);
+        let expected_max = (total as f32 * row_step - 4.0) - vp_h;
+        assert!((at_bot - expected_max).abs() < 0.01);
+
+        // Step up (`k`) when cursor moves above scrolled top edge (`cur_offset = 480.0`, row 18 -> row_top = 432.0).
+        let moved_up = compute_scroll_offset_for_row(480.0, vp_h, 18, row_step, row_h, total);
+        assert!((moved_up - 18.0 * row_step).abs() < 0.01);
+
+        // Jump back to top (`g g`): row 0 scrolls straight to 0.0 from deep scroll.
+        let at_top = compute_scroll_offset_for_row(at_bot, vp_h, 0, row_step, row_h, total);
+        assert_eq!(at_top, 0.0);
+
+        // Cursor already inside viewport keeps current scroll unchanged.
+        let stays = compute_scroll_offset_for_row(240.0, vp_h, 12, row_step, row_h, total);
+        assert_eq!(stays, 240.0);
+    }
+
+    #[test]
+    fn pane_panel_scrolls_viewport_on_bottom_up_and_top_through_real_egui_frames() {
+        let ctx = egui::Context::default();
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+        let mut app = GlazaApp::from_loaded(
+            &ctx,
+            runtime,
+            None,
+            YaziConfig::default(),
+            GlazaConfig::default(),
+        );
+        let files: Vec<Entry> = (0..100)
+            .map(|i| Entry {
+                name: format!("file_{i:03}.txt"),
+                path: format!("/tmp/file_{i:03}.txt"),
+                dir: false,
+                hidden: false,
+                link: false,
+                link_to: None,
+                exec: false,
+                size: 10,
+                mtime: None,
+                btime: None,
+                perm: None,
+                owner: None,
+                badge: None,
+            })
+            .collect();
+        let mut snap = Snapshot::default();
+        snap.cwd = "/tmp".to_owned();
+        snap.cursor = 0;
+        snap.hovered = Some(files[0].path.clone());
+        snap.files = files;
+        app.workspace.panes[0].snapshot = Some(snap);
+
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 240.0));
+        let step_frame = |app: &mut GlazaApp, events: Vec<Event>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let ui_ctx = ui.ctx().clone();
+                app.handle_keyboard(&ui_ctx);
+                draw_pane_panel(app, ui, 0, rect, false, &ui_ctx);
+            });
+            out.textures_delta.clear();
+        };
+
+        // Initial frame at row 0 -> scroll offset 0.
+        step_frame(&mut app, Vec::new());
+        assert_eq!(app.workspace.panes[0].scroll_offset_y, 0.0);
+
+        // Press `G` (jump to row 99) -> viewport scrolls down near bottom.
+        step_frame(&mut app, vec![Event::Text("G".into())]);
+        assert_eq!(app.workspace.panes[0].snapshot.as_ref().unwrap().cursor, 99);
+        let scroll_after_bot = app.workspace.panes[0].scroll_offset_y;
+        assert!(
+            scroll_after_bot > 1000.0,
+            "expected viewport to jump to bottom on G, got {scroll_after_bot}"
+        );
+
+        // Jump to row 50 (now top of viewport) then press ArrowUp/k -> viewport scrolls upward.
+        app.move_cursor_to(0, 50, &ctx);
+        step_frame(&mut app, Vec::new());
+        let scroll_at_50 = app.workspace.panes[0].scroll_offset_y;
+        step_frame(
+            &mut app,
+            vec![Event::Key {
+                key: Key::ArrowUp,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert_eq!(app.workspace.panes[0].snapshot.as_ref().unwrap().cursor, 49);
+        assert!(
+            app.workspace.panes[0].scroll_offset_y < scroll_at_50,
+            "expected ArrowUp/k at top edge to scroll viewport upward (before={scroll_at_50}, after={})",
+            app.workspace.panes[0].scroll_offset_y
+        );
+
+        // Press `g g` -> jumps back to row 0 and scrolls viewport to 0.0.
+        step_frame(
+            &mut app,
+            vec![Event::Text("g".into()), Event::Text("g".into())],
+        );
+        assert_eq!(app.workspace.panes[0].snapshot.as_ref().unwrap().cursor, 0);
+        assert_eq!(app.workspace.panes[0].scroll_offset_y, 0.0);
     }
 }

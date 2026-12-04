@@ -31,6 +31,8 @@ pub(crate) struct PaneState {
     pub anchor_index: Option<usize>,
     pub visual_anchor: Option<usize>,
     pub scroll_to_cursor: bool,
+    pub scroll_offset_y: f32,
+    pub viewport_h: f32,
 }
 
 impl PaneState {
@@ -49,6 +51,8 @@ impl PaneState {
             anchor_index: None,
             visual_anchor: None,
             scroll_to_cursor: false,
+            scroll_offset_y: 0.0,
+            viewport_h: 0.0,
         }
     }
 
