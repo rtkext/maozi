@@ -238,6 +238,102 @@ impl GlazaApp {
     pub(crate) fn execute_action(&mut self, action_id: ActionId, ctx: &egui::Context) {
         let pane_id = self.workspace.active_pane;
         match action_id {
+            ActionId::CursorDown
+            | ActionId::CursorUp
+            | ActionId::HalfPageUp
+            | ActionId::HalfPageDown
+            | ActionId::Leave
+            | ActionId::EnterOrOpen
+            | ActionId::EnterDir
+            | ActionId::OpenSelected
+            | ActionId::OpenInteractive
+            | ActionId::Top
+            | ActionId::Bottom
+            | ActionId::HistoryBack
+            | ActionId::HistoryForward
+            | ActionId::GoHome
+            | ActionId::GoConfig
+            | ActionId::GoDownloads
+            | ActionId::GoRoot
+            | ActionId::EditPath
+            | ActionId::QuickLook
+            | ActionId::PreviewDown
+            | ActionId::PreviewUp => self.exec_nav_action(pane_id, action_id, ctx),
+
+            ActionId::SelectToggle
+            | ActionId::VisualMode
+            | ActionId::DeselectAll
+            | ActionId::SelectAll
+            | ActionId::SelectInvert
+            | ActionId::Yank
+            | ActionId::Cut
+            | ActionId::Unyank
+            | ActionId::Paste
+            | ActionId::PasteForce => self.exec_selection_action(pane_id, action_id, ctx),
+
+            ActionId::Create
+            | ActionId::Rename
+            | ActionId::Trash
+            | ActionId::DeletePermanent
+            | ActionId::Undo
+            | ActionId::CopyPath
+            | ActionId::CopyDir
+            | ActionId::CopyName
+            | ActionId::CopyNameNoExt
+            | ActionId::CopyToOtherPane => self.exec_file_action(pane_id, action_id, ctx),
+
+            ActionId::ToggleHidden
+            | ActionId::FindNext
+            | ActionId::FindPrev
+            | ActionId::FindNextMatch
+            | ActionId::FindPrevMatch
+            | ActionId::Filter
+            | ActionId::Search
+            | ActionId::SearchContent
+            | ActionId::Zoxide
+            | ActionId::Fzf
+            | ActionId::SortMtime
+            | ActionId::SortMtimeRev
+            | ActionId::SortBtime
+            | ActionId::SortBtimeRev
+            | ActionId::SortExt
+            | ActionId::SortExtRev
+            | ActionId::SortAlpha
+            | ActionId::SortAlphaRev
+            | ActionId::SortNatural
+            | ActionId::SortNaturalRev
+            | ActionId::SortSize
+            | ActionId::SortSizeRev
+            | ActionId::LinemodeSize
+            | ActionId::LinemodePerms
+            | ActionId::LinemodeBtime
+            | ActionId::LinemodeMtime
+            | ActionId::LinemodeOwner
+            | ActionId::LinemodeNone => self.exec_search_sort_action(pane_id, action_id, ctx),
+
+            ActionId::TabNew
+            | ActionId::TabClose
+            | ActionId::TabPrev
+            | ActionId::TabNext
+            | ActionId::SplitToggle
+            | ActionId::SplitOrientation
+            | ActionId::SplitFocus
+            | ActionId::TogglePreview => self.exec_tab_pane_action(pane_id, action_id, ctx),
+
+            ActionId::Refresh
+            | ActionId::ShellBg
+            | ActionId::ShellInteractive
+            | ActionId::Spot
+            | ActionId::TasksShow
+            | ActionId::Escape
+            | ActionId::Help
+            | ActionId::Quit
+            | ActionId::QuitNoCwd => self.exec_system_action(pane_id, action_id, ctx),
+        }
+    }
+
+    fn exec_nav_action(&mut self, pane_id: usize, action_id: ActionId, ctx: &egui::Context) {
+        match action_id {
             ActionId::CursorDown => self.move_visible_by(1, ctx),
             ActionId::CursorUp => self.move_visible_by(-1, ctx),
             ActionId::HalfPageUp => self.move_visible_by(-12, ctx),
@@ -251,7 +347,9 @@ impl GlazaApp {
                     self.dispatch_pane(pane_id, Action::Leave, HistoryOp::Push, ctx);
                 }
             }
-            ActionId::EnterOrOpen => self.open_hovered_or_selected(pane_id, ctx),
+            ActionId::EnterOrOpen | ActionId::OpenSelected => {
+                self.open_hovered_or_selected(pane_id, ctx);
+            }
             ActionId::EnterDir => {
                 if let Some(entry) = self.workspace.panes[pane_id].hovered_entry().cloned() {
                     if entry.dir {
@@ -267,7 +365,6 @@ impl GlazaApp {
                     }
                 }
             }
-            ActionId::OpenSelected => self.open_hovered_or_selected(pane_id, ctx),
             ActionId::OpenInteractive => {
                 if let Some(entry) = self.workspace.panes[pane_id].hovered_entry().cloned() {
                     self.open_with_modal(&entry);
@@ -345,6 +442,12 @@ impl GlazaApp {
             ActionId::QuickLook => self.trigger_quick_look(ctx),
             ActionId::PreviewDown => self.preview.scroll_delta += 140.0,
             ActionId::PreviewUp => self.preview.scroll_delta -= 140.0,
+            _ => unreachable!("handled by domain router"),
+        }
+    }
+
+    fn exec_selection_action(&mut self, pane_id: usize, action_id: ActionId, ctx: &egui::Context) {
+        match action_id {
             ActionId::SelectToggle => {
                 self.dispatch_pane(pane_id, Action::Toggle { state: None }, HistoryOp::None, ctx);
                 self.move_visible_by(1, ctx);
@@ -445,6 +548,12 @@ impl GlazaApp {
             }
             ActionId::Paste => self.perform_paste(false, ctx),
             ActionId::PasteForce => self.perform_paste(true, ctx),
+            _ => unreachable!("handled by domain router"),
+        }
+    }
+
+    fn exec_file_action(&mut self, pane_id: usize, action_id: ActionId, ctx: &egui::Context) {
+        match action_id {
             ActionId::Create => {
                 self.modal = Some(ModalState::Create {
                     input: String::new(),
@@ -536,6 +645,18 @@ impl GlazaApp {
                     self.show_toast("Copied name without extension", false);
                 }
             }
+            ActionId::CopyToOtherPane => self.copy_to_other_pane(false, ctx),
+            _ => unreachable!("handled by domain router"),
+        }
+    }
+
+    fn exec_search_sort_action(
+        &mut self,
+        pane_id: usize,
+        action_id: ActionId,
+        ctx: &egui::Context,
+    ) {
+        match action_id {
             ActionId::ToggleHidden => {
                 self.dispatch_pane(
                     pane_id,
@@ -546,20 +667,8 @@ impl GlazaApp {
                     ctx,
                 );
             }
-            ActionId::FindNext => {
-                self.modal = Some(ModalState::Find {
-                    query: self.nav_input.last_find_query.clone(),
-                    previous: false,
-                    focus_requested: true,
-                });
-            }
-            ActionId::FindPrev => {
-                self.modal = Some(ModalState::Find {
-                    query: self.nav_input.last_find_query.clone(),
-                    previous: true,
-                    focus_requested: true,
-                });
-            }
+            ActionId::FindNext => self.open_find_modal(false),
+            ActionId::FindPrev => self.open_find_modal(true),
             ActionId::FindNextMatch => {
                 let q = self.nav_input.last_find_query.clone();
                 let prev = self.nav_input.last_find_prev;
@@ -573,28 +682,8 @@ impl GlazaApp {
             ActionId::Filter => {
                 self.nav_input.request_filter_focus = true;
             }
-            ActionId::Search => {
-                self.modal = Some(ModalState::Search {
-                    query: String::new(),
-                    mode: SearchMode::Name,
-                    searching: false,
-                    results: Vec::new(),
-                    error: None,
-                    seq: 0,
-                    focus_requested: true,
-                });
-            }
-            ActionId::SearchContent => {
-                self.modal = Some(ModalState::Search {
-                    query: String::new(),
-                    mode: SearchMode::Content,
-                    searching: false,
-                    results: Vec::new(),
-                    error: None,
-                    seq: 0,
-                    focus_requested: true,
-                });
-            }
+            ActionId::Search => self.open_search_modal(SearchMode::Name),
+            ActionId::SearchContent => self.open_search_modal(SearchMode::Content),
             ActionId::Zoxide => {
                 self.modal = Some(ModalState::Zoxide {
                     filter: String::new(),
@@ -654,29 +743,12 @@ impl GlazaApp {
             ActionId::LinemodeMtime => self.set_linemode("mtime", ctx),
             ActionId::LinemodeOwner => self.set_linemode("owner", ctx),
             ActionId::LinemodeNone => self.set_linemode("none", ctx),
-            ActionId::Refresh => {
-                self.dispatch_pane(pane_id, Action::Refresh, HistoryOp::None, ctx);
-            }
-            ActionId::ShellBg => {
-                self.modal = Some(ModalState::Shell {
-                    cmd: String::new(),
-                    interactive: false,
-                    running: false,
-                    exit_code: None,
-                    output: None,
-                    focus_requested: true,
-                });
-            }
-            ActionId::ShellInteractive => {
-                self.modal = Some(ModalState::Shell {
-                    cmd: String::new(),
-                    interactive: true,
-                    running: false,
-                    exit_code: None,
-                    output: None,
-                    focus_requested: true,
-                });
-            }
+            _ => unreachable!("handled by domain router"),
+        }
+    }
+
+    fn exec_tab_pane_action(&mut self, pane_id: usize, action_id: ActionId, ctx: &egui::Context) {
+        match action_id {
             ActionId::TabNew => {
                 self.dispatch_pane(
                     pane_id,
@@ -695,38 +767,8 @@ impl GlazaApp {
                     self.close_tab(pane_id, idx, ctx);
                 }
             }
-            ActionId::TabPrev => {
-                let tabs_len = self.workspace.panes[pane_id]
-                    .snapshot
-                    .as_ref()
-                    .map_or(0, |s| s.tabs.len());
-                if tabs_len > 1 {
-                    let next = (self.workspace.panes[pane_id].tab_index + tabs_len - 1) % tabs_len;
-                    self.workspace.panes[pane_id].tab_index = next;
-                    self.dispatch_pane(
-                        pane_id,
-                        Action::TabSwitch { index: next },
-                        HistoryOp::None,
-                        ctx,
-                    );
-                }
-            }
-            ActionId::TabNext => {
-                let tabs_len = self.workspace.panes[pane_id]
-                    .snapshot
-                    .as_ref()
-                    .map_or(0, |s| s.tabs.len());
-                if tabs_len > 1 {
-                    let next = (self.workspace.panes[pane_id].tab_index + 1) % tabs_len;
-                    self.workspace.panes[pane_id].tab_index = next;
-                    self.dispatch_pane(
-                        pane_id,
-                        Action::TabSwitch { index: next },
-                        HistoryOp::None,
-                        ctx,
-                    );
-                }
-            }
+            ActionId::TabPrev => self.step_tab(pane_id, -1, ctx),
+            ActionId::TabNext => self.step_tab(pane_id, 1, ctx),
             ActionId::SplitToggle => self.toggle_split(ctx),
             ActionId::SplitOrientation => self.toggle_split_orientation(ctx),
             ActionId::SplitFocus => {
@@ -747,7 +789,17 @@ impl GlazaApp {
                     self.preview.state = PreviewState::Idle;
                 }
             }
-            ActionId::CopyToOtherPane => self.copy_to_other_pane(false, ctx),
+            _ => unreachable!("handled by domain router"),
+        }
+    }
+
+    fn exec_system_action(&mut self, pane_id: usize, action_id: ActionId, ctx: &egui::Context) {
+        match action_id {
+            ActionId::Refresh => {
+                self.dispatch_pane(pane_id, Action::Refresh, HistoryOp::None, ctx);
+            }
+            ActionId::ShellBg => self.open_shell_modal(false),
+            ActionId::ShellInteractive => self.open_shell_modal(true),
             ActionId::Spot => {
                 if let Some(entry) = self.workspace.panes[pane_id].hovered_entry().cloned() {
                     self.open_spot_modal(&entry, ctx);
@@ -793,6 +845,56 @@ impl GlazaApp {
             }
             ActionId::Quit => self.quit_app(true, ctx),
             ActionId::QuitNoCwd => self.quit_app(false, ctx),
+            _ => unreachable!("handled by domain router"),
+        }
+    }
+
+    fn open_find_modal(&mut self, previous: bool) {
+        self.modal = Some(ModalState::Find {
+            query: self.nav_input.last_find_query.clone(),
+            previous,
+            focus_requested: true,
+        });
+    }
+
+    fn open_search_modal(&mut self, mode: SearchMode) {
+        self.modal = Some(ModalState::Search {
+            query: String::new(),
+            mode,
+            searching: false,
+            results: Vec::new(),
+            error: None,
+            seq: 0,
+            focus_requested: true,
+        });
+    }
+
+    fn open_shell_modal(&mut self, interactive: bool) {
+        self.modal = Some(ModalState::Shell {
+            cmd: String::new(),
+            interactive,
+            running: false,
+            exit_code: None,
+            output: None,
+            focus_requested: true,
+        });
+    }
+
+    fn step_tab(&mut self, pane_id: usize, delta: isize, ctx: &egui::Context) {
+        let tabs_len = self.workspace.panes[pane_id]
+            .snapshot
+            .as_ref()
+            .map_or(0, |s| s.tabs.len());
+        if tabs_len > 1 {
+            let cur = self.workspace.panes[pane_id].tab_index as isize;
+            let next = (cur + delta).rem_euclid(tabs_len as isize) as usize;
+            self.workspace.panes[pane_id].tab_index = next;
+            self.dispatch_pane(
+                pane_id,
+                Action::TabSwitch { index: next },
+                HistoryOp::None,
+                ctx,
+            );
         }
     }
 }
