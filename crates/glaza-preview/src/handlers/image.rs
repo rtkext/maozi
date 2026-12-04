@@ -16,6 +16,11 @@ pub fn read_image_preview(
     read_image_preview_with_limit(path, total_bytes, seq, latest_seq, MAX_IMAGE_BYTES)
 }
 
+/// Returns true if `path` has a supported image extension and fits within `max_bytes`.
+pub(crate) fn is_supported_image_within_limit(path: &Path, total_bytes: u64, max_bytes: u64) -> bool {
+    image_mime(path).is_some() && total_bytes <= max_bytes
+}
+
 /// Decodes and optionally downscales an image file up to `max_bytes`.
 pub fn read_image_preview_with_limit(
     path: &Path,

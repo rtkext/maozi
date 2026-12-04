@@ -26,7 +26,11 @@ mod tests {
         search::walk_search_name,
     };
     use glaza_platform::archive::{extract_archive, is_archive_path};
-    use std::{fs, process::Command, sync::atomic::AtomicU64};
+    use std::{
+        fs,
+        process::Command,
+        sync::{Arc, atomic::AtomicU64},
+    };
 
     #[tokio::test]
     async fn previews_directory_text_image_downscale_metadata_and_extract() {
@@ -42,9 +46,9 @@ mod tests {
         let img = image::RgbaImage::from_pixel(1800, 900, image::Rgba([255, 0, 0, 255]));
         img.save(&img_path).unwrap();
 
-        let seq = AtomicU64::new(1);
+        let seq = Arc::new(AtomicU64::new(1));
 
-        match read_preview(dir.to_str().unwrap(), false, 1, Some(&seq))
+        match read_preview(dir.to_str().unwrap(), false, 1, Some(Arc::clone(&seq)))
             .await
             .unwrap()
         {
@@ -55,7 +59,7 @@ mod tests {
             other => panic!("expected directory preview, got {other:?}"),
         }
 
-        match read_preview(txt.to_str().unwrap(), false, 1, Some(&seq))
+        match read_preview(txt.to_str().unwrap(), false, 1, Some(Arc::clone(&seq)))
             .await
             .unwrap()
         {
@@ -72,7 +76,7 @@ mod tests {
             other => panic!("expected text preview, got {other:?}"),
         }
 
-        match read_preview(img_path.to_str().unwrap(), false, 1, Some(&seq))
+        match read_preview(img_path.to_str().unwrap(), false, 1, Some(Arc::clone(&seq)))
             .await
             .unwrap()
         {
@@ -90,7 +94,7 @@ mod tests {
             other => panic!("expected image preview, got {other:?}"),
         }
 
-        match read_preview(bin.to_str().unwrap(), false, 1, Some(&seq))
+        match read_preview(bin.to_str().unwrap(), false, 1, Some(Arc::clone(&seq)))
             .await
             .unwrap()
         {
@@ -136,9 +140,15 @@ mod tests {
             ..Default::default()
         };
         assert!(matches!(
-            crate::read_preview_with_limits(img_path.to_str().unwrap(), false, 1, Some(&seq), tight)
-                .await
-                .unwrap(),
+            crate::read_preview_with_limits(
+                img_path.to_str().unwrap(),
+                false,
+                1,
+                Some(Arc::clone(&seq)),
+                tight
+            )
+            .await
+            .unwrap(),
             PreviewData::Binary { .. }
         ));
         let generous = crate::PreviewLimits::for_quicklook(32);
@@ -148,7 +158,7 @@ mod tests {
                 img_path.to_str().unwrap(),
                 false,
                 1,
-                Some(&seq),
+                Some(Arc::clone(&seq)),
                 generous
             )
             .await

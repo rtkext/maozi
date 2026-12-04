@@ -3,7 +3,7 @@ use glaza_keymap::ActionId;
 use glaza_preview::{FileMetadata, PreviewData, SearchResult};
 use glaza_yazi::Entry;
 use glaza_yazi_config::OpenerRule;
-use std::{path::PathBuf, time::Instant};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SearchMode {
@@ -93,7 +93,7 @@ pub(crate) struct QuickLookState {
     pub path: String,
     pub name: String,
     pub total_bytes: u64,
-    pub data: PreviewData,
+    pub data: Arc<PreviewData>,
     pub texture: Option<TextureHandle>,
     pub text_buffer: Option<String>,
     pub text_original: String,
@@ -111,9 +111,9 @@ impl QuickLookState {
             path: entry.path.clone(),
             name: entry.name.clone(),
             total_bytes: entry.size,
-            data: PreviewData::Empty {
+            data: Arc::new(PreviewData::Empty {
                 message: "Loading Quick Look…".to_owned(),
-            },
+            }),
             texture: None,
             text_buffer: None,
             text_original: String::new(),
@@ -128,11 +128,11 @@ impl QuickLookState {
 
     pub(crate) fn apply_preview(
         &mut self,
-        data: PreviewData,
+        data: Arc<PreviewData>,
         texture: Option<TextureHandle>,
         fallback_bytes: u64,
     ) {
-        self.total_bytes = match &data {
+        self.total_bytes = match data.as_ref() {
             PreviewData::Text { total_bytes, .. }
             | PreviewData::Image { total_bytes, .. }
             | PreviewData::Archive { total_bytes, .. }
@@ -142,7 +142,7 @@ impl QuickLookState {
             | PreviewData::Empty { .. }
             | PreviewData::Cancelled => fallback_bytes,
         };
-        match &data {
+        match data.as_ref() {
             PreviewData::Text {
                 content, truncated, ..
             } => {
@@ -297,6 +297,7 @@ mod tests {
     use eframe::egui::Vec2;
     use glaza_preview::PreviewData;
     use glaza_yazi::Entry;
+    use std::sync::Arc;
 
     fn dummy_entry(name: &str, size: u64) -> Entry {
         Entry {
@@ -351,13 +352,13 @@ mod tests {
     fn quick_look_state_guards_truncated_text_and_tracks_dirty_edits() {
         let mut ql = QuickLookState::new_loading(&dummy_entry(".zshenv", 170));
         ql.apply_preview(
-            PreviewData::Text {
+            Arc::new(PreviewData::Text {
                 language: "sh".to_owned(),
                 content: "export A=1\n".to_owned(),
                 lines: 1,
                 total_bytes: 170,
                 truncated: false,
-            },
+            }),
             None,
             170,
         );
@@ -372,13 +373,13 @@ mod tests {
 
         // Truncated files must stay read-only so saving cannot overwrite tail bytes.
         ql.apply_preview(
-            PreviewData::Text {
+            Arc::new(PreviewData::Text {
                 language: "text".to_owned(),
                 content: "partial".to_owned(),
                 lines: 1,
                 total_bytes: 500_000,
                 truncated: true,
-            },
+            }),
             None,
             500_000,
         );

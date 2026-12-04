@@ -354,9 +354,10 @@ impl GlazaApp {
                 if pane.visual_anchor.is_some() {
                     pane.visual_anchor = None;
                     self.show_toast("Visual selection kept", false);
-                } else if let Some(snap) = &mut pane.snapshot
+                } else if let Some(snap) = pane.snapshot.as_mut()
                     && !snap.files.is_empty()
                 {
+                    let snap = std::sync::Arc::make_mut(snap);
                     let cur = snap.cursor.min(snap.files.len() - 1);
                     pane.visual_anchor = Some(cur);
                     let path = snap.files[cur].path.clone();
@@ -406,10 +407,10 @@ impl GlazaApp {
                     pane.visual_anchor = None;
                     pane.yank_seq += 1;
                     pane.bump_nav_seq();
-                    if let Some(snap) = &mut pane.snapshot
+                    if let Some(snap) = pane.snapshot.as_mut()
                         && !targets.is_empty()
                     {
-                        snap.yanked = glaza_yazi::YankedState {
+                        std::sync::Arc::make_mut(snap).yanked = glaza_yazi::YankedState {
                             is_cut: cut,
                             paths: targets.clone(),
                         };
@@ -436,8 +437,8 @@ impl GlazaApp {
             ActionId::Unyank => {
                 let pane = &mut self.workspace.panes[pane_id];
                 pane.yank_seq += 1;
-                if let Some(snap) = &mut pane.snapshot {
-                    snap.yanked = glaza_yazi::YankedState::default();
+                if let Some(snap) = pane.snapshot.as_mut() {
+                    std::sync::Arc::make_mut(snap).yanked = glaza_yazi::YankedState::default();
                 }
                 self.dispatch_pane(pane_id, Action::Unyank, HistoryOp::None, ctx);
                 self.show_toast("Cleared yank", false);

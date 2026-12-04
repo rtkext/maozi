@@ -143,7 +143,7 @@ impl GlazaApp {
             let visual_anchor = pane.visual_anchor;
             pane.scroll_to_cursor = true;
 
-            let snap = pane.snapshot.as_mut().unwrap();
+            let snap = std::sync::Arc::make_mut(pane.snapshot.as_mut().unwrap());
             let clamped = orig_index.min(snap.files.len() - 1);
             snap.cursor = clamped;
             snap.hovered = Some(snap.files[clamped].path.clone());

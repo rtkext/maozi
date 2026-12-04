@@ -186,7 +186,7 @@ pub(super) fn draw_quick_look(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &mut Quick
         Stroke::new(1.0, t.border),
     );
 
-    let is_image = matches!(ql.data, PreviewData::Image { .. });
+    let is_image = matches!(ql.data.as_ref(), PreviewData::Image { .. });
     Frame::new()
         .fill(t.bg)
         .inner_margin(if is_image {
@@ -215,7 +215,7 @@ pub(super) fn draw_quick_look(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &mut Quick
                 orig_width,
                 orig_height,
                 ..
-            } = &ql.data
+            } = ql.data.as_ref()
             {
                 let orig_w = *orig_width;
                 let orig_h = *orig_height;
@@ -307,7 +307,7 @@ fn draw_quick_look_header(
                         orig_width,
                         orig_height,
                         ..
-                    } = &ql.data
+                    } = ql.data.as_ref()
                     {
                         let effective = if ql.zoom.fit {
                             ql.zoom.last_fit_scale
@@ -471,7 +471,7 @@ fn draw_quick_look_text_editor(
     ql: &mut QuickLookState,
     t: &crate::ui::theme_bridge::UiTheme,
 ) {
-    let language = match &ql.data {
+    let language = match ql.data.as_ref() {
         PreviewData::Text { language, .. } => language.clone(),
         _ => "text".to_owned(),
     };
@@ -585,7 +585,7 @@ fn draw_quick_look_readonly(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &QuickLookSt
     ScrollArea::both()
         .id_salt("ql_ro_scroll")
         .auto_shrink([false, false])
-        .show(ui, |ui| match &ql.data {
+        .show(ui, |ui| match ql.data.as_ref() {
             PreviewData::Text {
                 content,
                 language,

@@ -9,7 +9,10 @@ use glaza_platform::archive::{archive_format, list_archive_entries};
 use std::{
     fs,
     path::Path,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 pub(crate) fn is_cancelled(seq: u64, latest_seq: Option<&AtomicU64>) -> bool {
@@ -21,7 +24,7 @@ pub async fn read_preview(
     path_str: &str,
     show_hidden: bool,
     seq: u64,
-    latest_seq: Option<&AtomicU64>,
+    latest_seq: Option<Arc<AtomicU64>>,
 ) -> Result<PreviewData> {
     read_preview_with_limits(
         path_str,
@@ -38,10 +41,10 @@ pub async fn read_preview_with_limits(
     path_str: &str,
     show_hidden: bool,
     seq: u64,
-    latest_seq: Option<&AtomicU64>,
+    latest_seq: Option<Arc<AtomicU64>>,
     limits: PreviewLimits,
 ) -> Result<PreviewData> {
-    if is_cancelled(seq, latest_seq) {
+    if is_cancelled(seq, latest_seq.as_deref()) {
         return Ok(PreviewData::Cancelled);
     }
 
@@ -74,14 +77,24 @@ pub async fn read_preview_with_limits(
         });
     }
 
-    if let Some(img_preview) = handlers::image::read_image_preview_with_limit(
-        path,
-        total_bytes,
-        seq,
-        latest_seq,
-        limits.max_image_bytes,
-    ) {
-        return Ok(img_preview);
+    if handlers::image::is_supported_image_within_limit(path, total_bytes, limits.max_image_bytes) {
+        let img_path = path.to_path_buf();
+        let latest_owned = latest_seq.clone();
+        let img_limit = limits.max_image_bytes;
+        if let Some(img_preview) = tokio::task::spawn_blocking(move || {
+            handlers::image::read_image_preview_with_limit(
+                &img_path,
+                total_bytes,
+                seq,
+                latest_owned.as_deref(),
+                img_limit,
+            )
+        })
+        .await
+        .context("Image preview worker panicked")?
+        {
+            return Ok(img_preview);
+        }
     }
 
     if let Some(format) = archive_format(path)
@@ -95,7 +108,7 @@ pub async fn read_preview_with_limits(
         });
     }
 
-    if is_cancelled(seq, latest_seq) {
+    if is_cancelled(seq, latest_seq.as_deref()) {
         return Ok(PreviewData::Cancelled);
     }
 

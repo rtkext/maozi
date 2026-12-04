@@ -81,7 +81,7 @@ impl GlazaApp {
                     }
                     let mut stepped: isize = 0;
                     if let Some(ModalState::QuickLook(ql)) = &mut self.modal {
-                        if matches!(ql.data, PreviewData::Image { .. }) {
+                        if matches!(ql.data.as_ref(), PreviewData::Image { .. }) {
                             match combo.as_str() {
                                 "+" | "=" | "Cmd+=" | "Ctrl+=" => ql.zoom.step_in(),
                                 "-" | "Cmd+-" | "Ctrl+-" => ql.zoom.step_out(),
@@ -493,19 +493,19 @@ mod tests {
         let yazi_cfg = YaziConfig::load_from_dir(&yazi_dir);
         let glaza_cfg = GlazaConfig::load_from_dir(&glaza_dir);
         let mut app = GlazaApp::from_loaded(ctx, runtime, None, yazi_cfg, glaza_cfg);
-        app.workspace.panes[0].snapshot = Some(snap);
+        app.workspace.panes[0].snapshot = Some(Arc::new(snap));
         // Warm cached previews so QuickLook transitions synchronously inside tests.
         app.preview.state = PreviewState::Loaded {
-            data: PreviewData::Text {
+            data: Arc::new(PreviewData::Text {
                 language: "text".to_owned(),
                 content: "alpha content".to_owned(),
                 lines: 1,
                 total_bytes: 13,
                 truncated: false,
-            },
+            }),
             texture: None,
             rendered_lines: 1,
-            lines_cache: vec!["alpha content".to_owned()],
+            lines_cache: Arc::new(vec!["alpha content".to_owned()]),
             metadata: None,
         };
         (root, app, entries)
@@ -615,7 +615,8 @@ mod tests {
             owner: None,
             badge: None,
         };
-        if let Some(snap) = &mut app.workspace.panes[0].snapshot {
+        if let Some(snap) = app.workspace.panes[0].snapshot.as_mut() {
+            let snap = Arc::make_mut(snap);
             snap.files.insert(0, sub_entry);
             snap.cursor = 1; // alpha.txt
             snap.hovered = Some(snap.files[1].path.clone());

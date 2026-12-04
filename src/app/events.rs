@@ -3,7 +3,7 @@ use crate::state::{AppEvent, CachedPreview, HistoryOp, ModalState, PreviewState}
 use eframe::egui::{self, ColorImage, TextureOptions};
 use glaza_preview::PreviewData;
 use glaza_yazi::{Action, Snapshot};
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 impl GlazaApp {
     /// Drain queued background events, update debounced previews, and expire toasts.
@@ -79,7 +79,7 @@ impl GlazaApp {
                                 }
                                 _ => None,
                             };
-                            let lines_cache = match &data {
+                            let lines_cache = Arc::new(match &data {
                                 PreviewData::Text { content, .. } => {
                                     let mut lines: Vec<String> =
                                         content.split('\n').map(str::to_owned).collect();
@@ -90,15 +90,16 @@ impl GlazaApp {
                                 }
                                 PreviewData::Plugin { lines, .. } => lines.clone(),
                                 _ => Vec::new(),
-                            };
+                            });
+                            let data = Arc::new(data);
                             let rendered_lines = lines_cache.len().min(450);
                             self.preview.insert_cache(CachedPreview {
                                 path,
                                 mtime,
                                 show_hidden,
-                                data: data.clone(),
+                                data: Arc::clone(&data),
                                 texture: texture.clone(),
-                                lines_cache: lines_cache.clone(),
+                                lines_cache: Arc::clone(&lines_cache),
                                 metadata: metadata.clone(),
                                 approx_bytes,
                             });
@@ -276,13 +277,13 @@ impl GlazaApp {
                                     }
                                     _ => None,
                                 };
-                                ql.apply_preview(data, texture, fallback_bytes);
+                                ql.apply_preview(Arc::new(data), texture, fallback_bytes);
                             }
                             Err(err) => {
                                 ql.apply_preview(
-                                    PreviewData::Empty {
+                                    Arc::new(PreviewData::Empty {
                                         message: format!("Quick Look error: {err}"),
-                                    },
+                                    }),
                                     None,
                                     fallback_bytes,
                                 );
@@ -369,7 +370,7 @@ impl GlazaApp {
         let notice = snap.notice.clone();
         let plugin_notices = snap.plugin_notices.clone();
         let init_error = snap.init_error.clone();
-        pane.snapshot = Some(snap);
+        pane.snapshot = Some(Arc::new(snap));
         pane.scroll_to_cursor = true;
 
         if let Some(err) = init_error

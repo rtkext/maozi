@@ -116,7 +116,7 @@ impl GlazaApp {
             let result = if let Some(p_data) = plugin_out {
                 Ok(p_data)
             } else {
-                read_preview(&path, show_hidden, seq, Some(&latest))
+                read_preview(&path, show_hidden, seq, Some(latest))
                     .await
                     .map_err(|e| format!("{e:#}"))
             };

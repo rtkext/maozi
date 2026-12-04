@@ -20,7 +20,7 @@ pub(crate) enum HistoryOp {
 pub(crate) struct PaneState {
     pub id: usize,
     pub tab_index: usize,
-    pub snapshot: Option<Snapshot>,
+    pub snapshot: Option<Arc<Snapshot>>,
     pub filter: String,
     pub nav_seq: u64,
     pub latest_nav_seq: Arc<AtomicU64>,
@@ -62,16 +62,23 @@ impl PaneState {
         self.nav_seq
     }
 
-    pub(crate) fn visible_entries(&self) -> Vec<(usize, &Entry)> {
-        let Some(snap) = &self.snapshot else {
-            return Vec::new();
-        };
-        let q = self.filter.trim().to_ascii_lowercase();
+    pub(crate) fn filter_visible_entries<'a>(
+        snap: &'a Snapshot,
+        filter: &str,
+    ) -> Vec<(usize, &'a Entry)> {
+        let q = filter.trim().to_ascii_lowercase();
         snap.files
             .iter()
             .enumerate()
             .filter(|(_, e)| q.is_empty() || e.name.to_ascii_lowercase().contains(&q))
             .collect()
+    }
+
+    pub(crate) fn visible_entries(&self) -> Vec<(usize, &Entry)> {
+        let Some(snap) = &self.snapshot else {
+            return Vec::new();
+        };
+        Self::filter_visible_entries(snap, &self.filter)
     }
 
     pub(crate) fn hovered_entry(&self) -> Option<&Entry> {

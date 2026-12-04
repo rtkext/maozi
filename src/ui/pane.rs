@@ -1,6 +1,6 @@
 use crate::{
     app::GlazaApp,
-    state::{ContextTarget, HistoryOp},
+    state::{ContextTarget, HistoryOp, pane::PaneState},
     ui::{
         format::{format_home_path, format_linemode},
         theme_bridge::UiTheme,
@@ -169,18 +169,8 @@ pub(crate) fn draw_pane_panel(
         return;
     };
 
-    let visible: Vec<(usize, Entry)> = {
-        let q = app.workspace.panes[pane_id]
-            .filter
-            .trim()
-            .to_ascii_lowercase();
-        snap.files
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| q.is_empty() || e.name.to_ascii_lowercase().contains(&q))
-            .map(|(i, e)| (i, e.clone()))
-            .collect()
-    };
+    let visible =
+        PaneState::filter_visible_entries(&snap, &app.workspace.panes[pane_id].filter);
 
     if visible.is_empty() {
         let msg = if app.workspace.panes[pane_id].filter.is_empty() {
@@ -300,7 +290,7 @@ fn draw_pane_rows(
     list_ui: &mut Ui,
     pane_id: usize,
     snap: &Snapshot,
-    visible: &[(usize, Entry)],
+    visible: &[(usize, &Entry)],
     is_active: bool,
     scroll_to_cursor: bool,
     cur_scroll_y: f32,
@@ -474,7 +464,7 @@ fn draw_pane_rows(
                 );
 
                 if resp.double_clicked() {
-                    action_after = Some(ListInteraction::Activate(entry.clone()));
+                    action_after = Some(ListInteraction::Activate((*entry).clone()));
                 } else if resp.clicked() {
                     let mods = ui.input(|i| i.modifiers);
                     action_after = Some(ListInteraction::Click {
@@ -484,7 +474,7 @@ fn draw_pane_rows(
                 } else if resp.secondary_clicked() {
                     action_after = Some(ListInteraction::Context {
                         orig_idx: *orig_idx,
-                        entry: entry.clone(),
+                        entry: (*entry).clone(),
                     });
                 }
             }
@@ -656,7 +646,7 @@ mod tests {
         snap.cursor = 0;
         snap.hovered = Some(files[0].path.clone());
         snap.files = files;
-        app.workspace.panes[0].snapshot = Some(snap);
+        app.workspace.panes[0].snapshot = Some(Arc::new(snap));
 
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 240.0));
         let step_frame = |app: &mut GlazaApp, events: Vec<Event>| {

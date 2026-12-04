@@ -107,7 +107,7 @@ fn draw_preview_header(
         );
 
         let meta_label = match &app.preview.state {
-            PreviewState::Loaded { data, .. } => match data {
+            PreviewState::Loaded { data, .. } => match data.as_ref() {
                 PreviewData::Directory { total, .. } => format!("{total} items"),
                 PreviewData::Text {
                     language,
@@ -186,33 +186,29 @@ fn draw_preview_header(
             {
                 trigger_ql = true;
             }
-            match &app.preview.state {
-                PreviewState::Loaded {
-                    data: PreviewData::Text { content, .. },
-                    ..
-                } => {
-                    if ui.small_button("Copy").clicked() {
-                        copy_text_opt = Some(content.clone());
+            if let PreviewState::Loaded { data, .. } = &app.preview.state {
+                match data.as_ref() {
+                    PreviewData::Text { content, .. } => {
+                        if ui.small_button("Copy").clicked() {
+                            copy_text_opt = Some(content.clone());
+                        }
+                        let wrap_btn = egui::Button::new(
+                            RichText::new("Wrap").size(11.0).color(if app.preview.word_wrap {
+                                t.accent
+                            } else {
+                                t.text
+                            }),
+                        )
+                        .small();
+                        if ui.add(wrap_btn).clicked() {
+                            toggle_wrap = true;
+                        }
                     }
-                    let wrap_btn = egui::Button::new(
-                        RichText::new("Wrap").size(11.0).color(if app.preview.word_wrap {
-                            t.accent
-                        } else {
-                            t.text
-                        }),
-                    )
-                    .small();
-                    if ui.add(wrap_btn).clicked() {
-                        toggle_wrap = true;
+                    PreviewData::Plugin { lines, .. } if ui.small_button("Copy").clicked() => {
+                        copy_text_opt = Some(lines.join("\n"));
                     }
+                    _ => {}
                 }
-                PreviewState::Loaded {
-                    data: PreviewData::Plugin { lines, .. },
-                    ..
-                } if ui.small_button("Copy").clicked() => {
-                    copy_text_opt = Some(lines.join("\n"));
-                }
-                _ => {}
             }
         });
     });
@@ -270,7 +266,7 @@ fn draw_preview_body(
             metadata,
         } => {
             active_meta = metadata.clone();
-            match data {
+            match data.as_ref() {
                 PreviewData::Directory {
                     items,
                     total,
