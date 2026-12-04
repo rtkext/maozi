@@ -660,7 +660,7 @@ impl GlazaApp {
         skip_current: bool,
         ctx: &egui::Context,
     ) {
-        let q = query.trim().to_ascii_lowercase();
+        let q = query.trim();
         if q.is_empty() {
             return;
         }
@@ -686,7 +686,7 @@ impl GlazaApp {
                 (cur_pos + step) % len
             };
             let (orig_idx, entry) = &visible[v_idx];
-            if entry.name.to_ascii_lowercase().contains(&q) {
+            if glaza_preview::yazi_smart_matches(&entry.name, q) {
                 let target = *orig_idx;
                 self.move_cursor_to(pane_id, target, ctx);
                 return;

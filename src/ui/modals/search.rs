@@ -1,7 +1,7 @@
 use super::ModalCtx;
 use crate::state::{AppEvent, HistoryOp, SearchMode};
 use eframe::egui::{self, FontId, Key, RichText, ScrollArea, Ui};
-use glaza_preview::{SearchResult, search_files};
+use glaza_preview::{SearchResult, search_files, yazi_smart_tokens_match};
 use std::path::PathBuf;
 
 /// Renders the incremental in-directory find modal (`/` and `?`).
@@ -79,16 +79,9 @@ pub(super) fn draw_zoxide(
         resp.request_focus();
         *focus_requested = false;
     }
-    let tokens: Vec<String> = filter
-        .split_whitespace()
-        .map(str::to_ascii_lowercase)
-        .collect();
     let matches: Vec<&String> = entries
         .iter()
-        .filter(|p| {
-            let lower = p.to_ascii_lowercase();
-            tokens.iter().all(|tok| lower.contains(tok))
-        })
+        .filter(|p| yazi_smart_tokens_match(p, filter))
         .take(150)
         .collect();
 
@@ -156,18 +149,17 @@ pub(super) fn draw_fzf(
         resp.request_focus();
         *focus_requested = false;
     }
-    let tokens: Vec<String> = query
-        .split_whitespace()
-        .map(str::to_ascii_lowercase)
-        .collect();
-    let matches: Vec<&SearchResult> = entries
+    let mut matches: Vec<&SearchResult> = entries
         .iter()
-        .filter(|r| {
-            let lower = r.path.to_ascii_lowercase();
-            tokens.iter().all(|tok| lower.contains(tok))
-        })
-        .take(200)
+        .filter(|r| yazi_smart_tokens_match(&r.path, query))
         .collect();
+    if !query.trim().is_empty() {
+        matches.sort_by_key(|r| {
+            let name_hit = yazi_smart_tokens_match(&r.name, query);
+            (!name_hit, !r.dir, r.path.len())
+        });
+    }
+    matches.truncate(200);
 
     update_list_selection(ui, selected_idx, matches.len());
 

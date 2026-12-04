@@ -6,7 +6,7 @@ use crate::state::{
 use eframe::egui;
 use glaza_keymap::{ActionId, map_yazi_run_to_action};
 use glaza_platform::{is_archive_path, open_shell_in_terminal, query_zoxide};
-use glaza_preview::{guess_mime_for_path, read_metadata, search_files};
+use glaza_preview::{guess_mime_for_path, list_fzf_candidates, read_metadata};
 use glaza_yazi::{Action, Entry, PluginBridgeRequest};
 use glaza_yazi_config::{expand_yazi_command, parse_yazi_shell_run, split_command_args};
 use std::{path::Path, sync::atomic::Ordering};
@@ -710,6 +710,7 @@ impl GlazaApp {
                 };
                 let dir = snap.cwd.clone();
                 let show_hidden = snap.pref.show_hidden;
+                let sort_dir_first = snap.pref.sort_dir_first;
                 self.modal = Some(ModalState::Fzf {
                     query: String::new(),
                     entries: Vec::new(),
@@ -721,7 +722,7 @@ impl GlazaApp {
                 let tx = self.tx.clone();
                 let ctx_clone = ctx.clone();
                 self.runtime.spawn(async move {
-                    let res = search_files(&dir, "", "name", show_hidden)
+                    let res = list_fzf_candidates(&dir, show_hidden, sort_dir_first)
                         .await
                         .map_err(|e| format!("{e:#}"));
                     let _ = tx.send(AppEvent::FzfLoaded { result: res });

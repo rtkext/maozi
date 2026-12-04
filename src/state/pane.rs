@@ -69,11 +69,11 @@ impl PaneState {
         snap: &'a Snapshot,
         filter: &str,
     ) -> Vec<(usize, &'a Entry)> {
-        let q = filter.trim().to_ascii_lowercase();
+        let q = filter.trim();
         snap.files
             .iter()
             .enumerate()
-            .filter(|(_, e)| q.is_empty() || e.name.to_ascii_lowercase().contains(&q))
+            .filter(|(_, e)| q.is_empty() || glaza_preview::yazi_smart_matches(&e.name, q))
             .collect()
     }
 

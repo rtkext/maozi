@@ -17,7 +17,9 @@ pub use model::{
     FileMetadata, MAX_PREVIEW_IMAGE_DIM, PreviewData, PreviewDirItem, PreviewLimits, SearchResult,
     guess_mime_for_path,
 };
-pub use search::search_files;
+pub use search::{
+    list_fzf_candidates, search_files, yazi_smart_matches, yazi_smart_tokens_match,
+};
 
 #[cfg(test)]
 mod tests {

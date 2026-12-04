@@ -276,7 +276,9 @@ fn draw_filter_box(app: &mut GlazaApp, ui: &mut Ui, t: &UiTheme, ctx: &egui::Con
                     .desired_width(110.0)
                     .hint_text("Filter (f)…")
                     .font(FontId::monospace(12.0));
-                let resp = ui.add(edit);
+                let resp = ui
+                    .add(edit)
+                    .on_hover_text("Yazi --smart filter (smart-case, * ? wildcards, ^ $)");
                 if app.nav_input.request_filter_focus {
                     resp.request_focus();
                     app.nav_input.request_filter_focus = false;
