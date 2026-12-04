@@ -178,7 +178,11 @@ pub enum Action {
     Toggle { state: Option<String> },
     ToggleAll { state: Option<String> },
     ClearSelect,
-    Yank { cut: bool },
+    Yank {
+        cut: bool,
+        #[serde(default)]
+        paths: Vec<String>,
+    },
     Unyank,
     Paste { force: bool },
     Remove { permanently: bool },

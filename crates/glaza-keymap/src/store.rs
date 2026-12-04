@@ -844,4 +844,163 @@ mod tests {
         let _ = std::fs::remove_dir_all(&yazi_dir);
         let _ = std::fs::remove_dir_all(&glaza_dir);
     }
+
+    #[test]
+    fn yazi_standard_mgr_keymap_parity_roundtrip() {
+        use crate::{canonical_run_for_action, map_yazi_run_to_action};
+
+        // Canonical Yazi `[mgr]` default keymap table: (Yazi on, Glaza combo, Yazi run, ActionId).
+        let cases: &[(&[&str], &[&str], &str, ActionId)] = &[
+            (&["j"], &["j"], "arrow 1", ActionId::CursorDown),
+            (&["<Down>"], &["ArrowDown"], "arrow 1", ActionId::CursorDown),
+            (&["k"], &["k"], "arrow -1", ActionId::CursorUp),
+            (&["<Up>"], &["ArrowUp"], "arrow -1", ActionId::CursorUp),
+            (&["<C-u>"], &["Ctrl+u"], "arrow -50%", ActionId::HalfPageUp),
+            (&["<C-d>"], &["Ctrl+d"], "arrow 50%", ActionId::HalfPageDown),
+            (&["h"], &["h"], "leave", ActionId::Leave),
+            (&["<Left>"], &["ArrowLeft"], "leave", ActionId::Leave),
+            (&["l"], &["l"], "enter", ActionId::EnterOrOpen),
+            (&["<Right>"], &["ArrowRight"], "enter", ActionId::EnterOrOpen),
+            (&["O"], &["O"], "open --interactive", ActionId::OpenInteractive),
+            (&["g", "g"], &["g", "g"], "arrow top", ActionId::Top),
+            (&["G"], &["G"], "arrow bot", ActionId::Bottom),
+            (&["H"], &["H"], "back", ActionId::HistoryBack),
+            (&["L"], &["L"], "forward", ActionId::HistoryForward),
+            (&["~"], &["~"], "cd ~", ActionId::GoHome),
+            (&["g", "h"], &["g", "h"], "cd ~", ActionId::GoHome),
+            (&["g", "c"], &["g", "c"], "cd ~/.config", ActionId::GoConfig),
+            (&["g", "d"], &["g", "d"], "cd ~/Downloads", ActionId::GoDownloads),
+            (&["g", "/"], &["g", "/"], "cd /", ActionId::GoRoot),
+            (&["g", "<Space>"], &["g", "Space"], "cd --interactive", ActionId::EditPath),
+            (&["J"], &["J"], "seek 5", ActionId::PreviewDown),
+            (&["K"], &["K"], "seek -5", ActionId::PreviewUp),
+            (&["<Space>"], &["Space"], "toggle", ActionId::SelectToggle),
+            (&["v"], &["v"], "visual_mode", ActionId::VisualMode),
+            (&["V"], &["V"], "visual_mode --unset", ActionId::DeselectAll),
+            (&["<C-a>"], &["Ctrl+a"], "toggle_all --state=on", ActionId::SelectAll),
+            (&["<C-r>"], &["Ctrl+r"], "toggle_all", ActionId::SelectInvert),
+            (&["y"], &["y"], "yank", ActionId::Yank),
+            (&["x"], &["x"], "yank --cut", ActionId::Cut),
+            (&["Y"], &["Y"], "unyank", ActionId::Unyank),
+            (&["p"], &["p"], "paste", ActionId::Paste),
+            (&["P"], &["P"], "paste --force", ActionId::PasteForce),
+            (&["a"], &["a"], "create", ActionId::Create),
+            (&["r"], &["r"], "rename --cursor=before_ext", ActionId::Rename),
+            (&["d"], &["d"], "remove --force", ActionId::Trash),
+            (&["D"], &["D"], "remove --permanently", ActionId::DeletePermanent),
+            (&["c", "c"], &["c", "c"], "copy path", ActionId::CopyPath),
+            (&["c", "d"], &["c", "d"], "copy dirname", ActionId::CopyDir),
+            (&["c", "f"], &["c", "f"], "copy filename", ActionId::CopyName),
+            (&["c", "n"], &["c", "n"], "copy name_without_ext", ActionId::CopyNameNoExt),
+            (&["."], &["."], "hidden toggle", ActionId::ToggleHidden),
+            (&["/"], &["/"], "find --smart", ActionId::FindNext),
+            (&["?"], &["?"], "find --previous --smart", ActionId::FindPrev),
+            (&["n"], &["n"], "find_arrow", ActionId::FindNextMatch),
+            (&["N"], &["N"], "find_arrow --previous", ActionId::FindPrevMatch),
+            (&["f"], &["f"], "filter --smart", ActionId::Filter),
+            (&["s"], &["s"], "search --via=fd", ActionId::Search),
+            (&["S"], &["S"], "search --via=rg", ActionId::SearchContent),
+            (&["z"], &["z"], "plugin zoxide", ActionId::Zoxide),
+            (&["Z"], &["Z"], "plugin fzf", ActionId::Fzf),
+            (&[",", "m"], &[",", "m"], "sort mtime --reverse=no", ActionId::SortMtime),
+            (&[",", "M"], &[",", "M"], "sort mtime --reverse", ActionId::SortMtimeRev),
+            (&[",", "b"], &[",", "b"], "sort btime --reverse=no", ActionId::SortBtime),
+            (&[",", "B"], &[",", "B"], "sort btime --reverse", ActionId::SortBtimeRev),
+            (&[",", "e"], &[",", "e"], "sort extension --reverse=no", ActionId::SortExt),
+            (&[",", "E"], &[",", "E"], "sort extension --reverse", ActionId::SortExtRev),
+            (&[",", "a"], &[",", "a"], "sort alphabetical --reverse=no", ActionId::SortAlpha),
+            (&[",", "A"], &[",", "A"], "sort alphabetical --reverse", ActionId::SortAlphaRev),
+            (&[",", "n"], &[",", "n"], "sort natural --reverse=no", ActionId::SortNatural),
+            (&[",", "N"], &[",", "N"], "sort natural --reverse", ActionId::SortNaturalRev),
+            (&[",", "s"], &[",", "s"], "sort size --reverse=no", ActionId::SortSize),
+            (&[",", "S"], &[",", "S"], "sort size --reverse", ActionId::SortSizeRev),
+            (&["m", "s"], &["m", "s"], "linemode size", ActionId::LinemodeSize),
+            (&["m", "p"], &["m", "p"], "linemode permissions", ActionId::LinemodePerms),
+            (&["m", "b"], &["m", "b"], "linemode btime", ActionId::LinemodeBtime),
+            (&["m", "m"], &["m", "m"], "linemode mtime", ActionId::LinemodeMtime),
+            (&["m", "o"], &["m", "o"], "linemode owner", ActionId::LinemodeOwner),
+            (&["m", "n"], &["m", "n"], "linemode none", ActionId::LinemodeNone),
+            (&["R"], &["R"], "refresh", ActionId::Refresh),
+            (&[";"], &[";"], "shell --interactive", ActionId::ShellBg),
+            (&[":"], &[":"], "shell --block --interactive", ActionId::ShellInteractive),
+            (&["t"], &["t"], "tab_create --current", ActionId::TabNew),
+            (&["<C-c>"], &["Ctrl+c"], "close", ActionId::TabClose),
+            (&["["], &["["], "tab_switch -1 --relative", ActionId::TabPrev),
+            (&["]"], &["]"], "tab_switch 1 --relative", ActionId::TabNext),
+            (&["<Tab>"], &["Tab"], "spot", ActionId::Spot),
+            (&["w"], &["w"], "tasks:show", ActionId::TasksShow),
+            (&["<Esc>"], &["Escape"], "escape", ActionId::Escape),
+            (&["<F1>"], &["F1"], "help", ActionId::Help),
+            (&["q"], &["q"], "quit", ActionId::Quit),
+            (&["Q"], &["Q"], "quit --no-cwd-file", ActionId::QuitNoCwd),
+        ];
+
+        // 1. Both StrictYazi and YaziPlus match every standard Yazi hotkey directly.
+        for mode in [KeymapMode::StrictYazi, KeymapMode::YaziPlus] {
+            let store = test_store(mode, KeymapMgrSection::default());
+            for &(yazi_on, glaza_seq, yazi_run, expected_id) in cases {
+                let seq: Vec<String> = glaza_seq.iter().map(|s| (*s).to_owned()).collect();
+                if seq.len() == 2 {
+                    assert!(
+                        store.match_step(&seq[..1]).has_prefix,
+                        "mode={mode:?} missing prefix for {yazi_on:?}"
+                    );
+                }
+                let matched = store.match_step(&seq);
+                assert!(
+                    matched.action == Some(expected_id)
+                        || (expected_id == ActionId::EnterOrOpen
+                            && matched.action == Some(ActionId::EnterDir))
+                        || (expected_id == ActionId::GoHome
+                            && matched.action == Some(ActionId::GoHome)),
+                    "mode={mode:?} combo={glaza_seq:?} expected {expected_id:?}, got {:?}",
+                    matched.action
+                );
+
+                // 2. Yazi `run` string maps cleanly to an ActionId in the same family, and canonical run round-trips.
+                let parsed = map_yazi_run_to_action(&[yazi_run.to_owned()]);
+                assert!(
+                    parsed == Some(expected_id)
+                        || (expected_id == ActionId::EnterOrOpen
+                            && parsed == Some(ActionId::EnterDir)),
+                    "yazi_run '{yazi_run}' failed to parse cleanly"
+                );
+                let canon = canonical_run_for_action(expected_id);
+                let canon_id = map_yazi_run_to_action(&[canon.to_owned()]);
+                assert!(
+                    canon_id == Some(expected_id)
+                        || (expected_id == ActionId::EnterOrOpen
+                            && canon_id == Some(ActionId::EnterDir)),
+                    "canonical run '{canon}' for {expected_id:?} failed roundtrip (got {canon_id:?})"
+                );
+            }
+        }
+
+        // 3. Explicit Yazi `[mgr.keymap]` rule list (literal Yazi keymap syntax) imports cleanly.
+        let imported_rules = KeymapMgrSection {
+            keymap: Some(
+                cases
+                    .iter()
+                    .map(|&(yazi_on, _, yazi_run, _)| YaziKeyRule {
+                        on: yazi_on.iter().map(|s| (*s).to_owned()).collect(),
+                        run: vec![yazi_run.to_owned()],
+                        desc: None,
+                        for_os: None,
+                    })
+                    .collect(),
+            ),
+            prepend_keymap: Vec::new(),
+            append_keymap: Vec::new(),
+        };
+        let imported_store = test_store(KeymapMode::StrictYazi, imported_rules);
+        for &(_, glaza_seq, _, expected_id) in cases {
+            let seq: Vec<String> = glaza_seq.iter().map(|s| (*s).to_owned()).collect();
+            let got = imported_store.match_step(&seq).action;
+            assert!(
+                got == Some(expected_id)
+                    || (expected_id == ActionId::EnterOrOpen && got == Some(ActionId::EnterDir)),
+                "imported Yazi keymap failed for {glaza_seq:?}: got {got:?}"
+            );
+        }
+    }
 }

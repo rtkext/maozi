@@ -22,11 +22,12 @@ impl GlazaApp {
                 AppEvent::Snapshot {
                     pane_id,
                     nav_seq,
+                    yank_seq,
                     history,
                     result,
                 } => match *result {
                     Ok(snap) => {
-                        self.apply_snapshot(pane_id, nav_seq, history, snap, ctx);
+                        self.apply_snapshot(pane_id, nav_seq, yank_seq, history, snap, ctx);
                     }
                     Err(err) => self.show_toast(err, true),
                 },
@@ -316,6 +317,7 @@ impl GlazaApp {
         &mut self,
         pane_id: usize,
         nav_seq: u64,
+        yank_seq: u64,
         history: HistoryOp,
         mut snap: Snapshot,
         ctx: &egui::Context,
@@ -340,12 +342,22 @@ impl GlazaApp {
             pane.filter.clear();
         }
 
+        if pane.pending_cwd.as_deref() == Some(snap.cwd.as_str()) || cwd_changed {
+            pane.pending_cwd = None;
+        }
         if !cwd_changed && nav_seq != 0 && nav_seq != pane.nav_seq {
             // Preserve newer optimistic cursor while Yazi catches up.
             if let Some(cur) = &pane.snapshot {
                 snap.cursor = cur.cursor;
                 snap.hovered = cur.hovered.clone();
             }
+        }
+        if yank_seq != 0
+            && yank_seq < pane.yank_seq
+            && let Some(cur) = &pane.snapshot
+        {
+            // Preserve newer optimistic cut/yank buffer while earlier tasks drain.
+            snap.yanked = cur.yanked.clone();
         }
 
         if pane_id == active_pane

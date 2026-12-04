@@ -1,4 +1,8 @@
 use glaza_yazi::{Entry, Snapshot};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SplitMode {
@@ -19,6 +23,9 @@ pub(crate) struct PaneState {
     pub snapshot: Option<Snapshot>,
     pub filter: String,
     pub nav_seq: u64,
+    pub latest_nav_seq: Arc<AtomicU64>,
+    pub yank_seq: u64,
+    pub pending_cwd: Option<String>,
     pub history_back: Vec<String>,
     pub history_forward: Vec<String>,
     pub anchor_index: Option<usize>,
@@ -34,12 +41,21 @@ impl PaneState {
             snapshot: None,
             filter: String::new(),
             nav_seq: 0,
+            latest_nav_seq: Arc::new(AtomicU64::new(0)),
+            yank_seq: 0,
+            pending_cwd: None,
             history_back: Vec::new(),
             history_forward: Vec::new(),
             anchor_index: None,
             visual_anchor: None,
             scroll_to_cursor: false,
         }
+    }
+
+    pub(crate) fn bump_nav_seq(&mut self) -> u64 {
+        self.nav_seq += 1;
+        self.latest_nav_seq.store(self.nav_seq, Ordering::Relaxed);
+        self.nav_seq
     }
 
     pub(crate) fn visible_entries(&self) -> Vec<(usize, &Entry)> {

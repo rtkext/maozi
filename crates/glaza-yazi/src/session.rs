@@ -681,4 +681,68 @@ end
             snap.init_error
         );
     }
+
+    #[tokio::test]
+    async fn cuts_visual_multi_selection_enters_dir_and_pastes() {
+        use crate::Action;
+
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().canonicalize().unwrap();
+        let dest = work.join("00_dest");
+        fs::create_dir(&dest).unwrap();
+        let files: Vec<std::path::PathBuf> = (1..=5)
+            .map(|i| {
+                let p = work.join(format!("item_{i}.txt"));
+                fs::write(&p, format!("payload {i}")).unwrap();
+                p
+            })
+            .collect();
+
+        let session = Session::start(&work).unwrap();
+        let client = session.client();
+        let initial = client.browse(None).await.unwrap();
+        assert_eq!(initial.files[0].name, "00_dest");
+
+        let selected_paths: Vec<String> = files
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+
+        // Simulate visual selection across 5 files followed immediately by cut (`x`), enter dir (`l`), paste (`p`).
+        let after_sel = client
+            .dispatch(Action::SelectPaths {
+                paths: selected_paths.clone(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(after_sel.selected.len(), 5);
+
+        let after_cut = client
+            .dispatch(Action::Yank {
+                cut: true,
+                paths: selected_paths.clone(),
+            })
+            .await
+            .unwrap();
+        assert!(after_cut.yanked.is_cut);
+        assert_eq!(after_cut.yanked.paths.len(), 5);
+
+        let in_dest = client
+            .browse(Some(dest.to_str().unwrap()))
+            .await
+            .unwrap();
+        assert_eq!(in_dest.cwd, dest.to_str().unwrap());
+        assert_eq!(in_dest.yanked.paths.len(), 5);
+
+        let after_paste = client
+            .dispatch(Action::Paste { force: false })
+            .await
+            .unwrap();
+        assert!(after_paste.can_undo);
+        for (i, orig) in files.iter().enumerate() {
+            assert!(!orig.exists(), "source {} should be moved", orig.display());
+            let moved = dest.join(format!("item_{}.txt", i + 1));
+            assert!(moved.is_file(), "dest {} must exist", moved.display());
+        }
+    }
 }

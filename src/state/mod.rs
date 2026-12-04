@@ -22,6 +22,7 @@ pub(crate) enum AppEvent {
     Snapshot {
         pane_id: usize,
         nav_seq: u64,
+        yank_seq: u64,
         history: HistoryOp,
         result: Box<Result<Snapshot, String>>,
     },

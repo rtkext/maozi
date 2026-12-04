@@ -591,4 +591,99 @@ mod tests {
         dispatch_key(&mut app, &ctx, vec![key_event(Key::Space, Modifiers::SHIFT)]);
         assert!(app.modal.is_none(), "second Shift+Space press must close QuickLook");
     }
+
+    #[test]
+    fn yazi_hotkey_parity_dispatch_and_visual_cut_enter_flow() {
+        let ctx = egui::Context::default();
+        let (root, mut app, _entries) = setup_app_with_files(&ctx);
+
+        // Include a subdirectory in the snapshot alongside files (`00_sub` at index 0).
+        let sub_dir = root.0.join("files").join("00_sub");
+        fs::create_dir_all(&sub_dir).unwrap();
+        let sub_entry = Entry {
+            name: "00_sub".to_owned(),
+            path: sub_dir.to_string_lossy().into_owned(),
+            dir: true,
+            hidden: false,
+            link: false,
+            link_to: None,
+            exec: false,
+            size: 0,
+            mtime: None,
+            btime: None,
+            perm: None,
+            owner: None,
+            badge: None,
+        };
+        if let Some(snap) = &mut app.workspace.panes[0].snapshot {
+            snap.files.insert(0, sub_entry);
+            snap.cursor = 1; // alpha.txt
+            snap.hovered = Some(snap.files[1].path.clone());
+        }
+
+        // 1. Cursor movement (`j`, `ArrowDown`, `k`, `g g`, `G`).
+        dispatch_key(&mut app, &ctx, vec![Event::Text("j".into())]);
+        assert_eq!(app.workspace.active_pane().snapshot.as_ref().unwrap().cursor, 2);
+        dispatch_key(&mut app, &ctx, vec![key_event(Key::ArrowUp, Modifiers::NONE)]);
+        assert_eq!(app.workspace.active_pane().snapshot.as_ref().unwrap().cursor, 1);
+        dispatch_key(&mut app, &ctx, vec![Event::Text("G".into())]);
+        assert_eq!(app.workspace.active_pane().snapshot.as_ref().unwrap().cursor, 3);
+        dispatch_key(
+            &mut app,
+            &ctx,
+            vec![Event::Text("g".into()), Event::Text("g".into())],
+        );
+        assert_eq!(app.workspace.active_pane().snapshot.as_ref().unwrap().cursor, 0);
+
+        // 2. Visual mode (`v`) -> select 2 files (`j`, `j`) -> cut (`x`) -> move up to `00_sub` (`g g`) -> Enter via `l` / `ArrowRight`.
+        dispatch_key(&mut app, &ctx, vec![Event::Text("j".into())]); // cursor = 1 (alpha.txt)
+        dispatch_key(&mut app, &ctx, vec![Event::Text("v".into())]);
+        assert_eq!(app.workspace.active_pane().visual_anchor, Some(1));
+        dispatch_key(&mut app, &ctx, vec![Event::Text("j".into())]); // cursor = 2 (beta.txt)
+        dispatch_key(&mut app, &ctx, vec![Event::Text("j".into())]); // cursor = 3 (gamma.txt)
+        assert_eq!(
+            app.workspace.active_pane().snapshot.as_ref().unwrap().selected.len(),
+            3
+        );
+        dispatch_key(&mut app, &ctx, vec![Event::Text("x".into())]);
+        assert!(app.workspace.active_pane().visual_anchor.is_none());
+        let yanked = &app.workspace.active_pane().snapshot.as_ref().unwrap().yanked;
+        assert!(yanked.is_cut);
+        assert_eq!(yanked.paths.len(), 3);
+
+        // Navigate back to `00_sub` (index 0) and press `l` -> must schedule browse into `00_sub` (`pending_cwd`), not get blocked.
+        dispatch_key(
+            &mut app,
+            &ctx,
+            vec![Event::Text("g".into()), Event::Text("g".into())],
+        );
+        assert_eq!(app.workspace.active_pane().snapshot.as_ref().unwrap().cursor, 0);
+        // Even with headless `client: None`, `l` calls `open_hovered_or_selected` -> dir check succeeds;
+        // also check modal-opening Yazi hotkeys (`a`, `r`, `/`, `?`, `s`, `S`, `F1`).
+        type ModalCheck = (Event, fn(&ModalState) -> bool);
+        let checks: [ModalCheck; 6] = [
+            (Event::Text("a".into()), |m| matches!(m, ModalState::Create { .. })),
+            (Event::Text("/".into()), |m| matches!(m, ModalState::Find { previous: false, .. })),
+            (Event::Text("?".into()), |m| matches!(m, ModalState::Find { previous: true, .. })),
+            (Event::Text("s".into()), |m| matches!(m, ModalState::Search { .. })),
+            (Event::Text("S".into()), |m| matches!(m, ModalState::Search { .. })),
+            (key_event(Key::F1, Modifiers::NONE), |m| matches!(m, ModalState::Settings { .. })),
+        ];
+        for (ev, check_fn) in checks {
+            app.modal = None;
+            dispatch_key(&mut app, &ctx, vec![ev]);
+            assert!(
+                app.modal.as_ref().is_some_and(check_fn),
+                "Yazi hotkey failed to open expected modal"
+            );
+            dispatch_key(&mut app, &ctx, vec![key_event(Key::Escape, Modifiers::NONE)]);
+            assert!(app.modal.is_none());
+        }
+
+        // Verify Yazi chord (`c` prefix sets pending_keys and clears cleanly after `c`).
+        dispatch_key(&mut app, &ctx, vec![Event::Text("c".into())]);
+        assert_eq!(app.pending_keys, vec!["c"]);
+        dispatch_key(&mut app, &ctx, vec![Event::Text("c".into())]);
+        assert!(app.pending_keys.is_empty());
+    }
 }

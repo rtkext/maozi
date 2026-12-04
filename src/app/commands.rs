@@ -398,17 +398,47 @@ impl GlazaApp {
                     ctx,
                 );
             }
-            ActionId::Yank => {
-                self.workspace.panes[pane_id].visual_anchor = None;
-                self.dispatch_pane(pane_id, Action::Yank { cut: false }, HistoryOp::None, ctx);
-                self.show_toast("Yanked to clipboard", false);
-            }
-            ActionId::Cut => {
-                self.workspace.panes[pane_id].visual_anchor = None;
-                self.dispatch_pane(pane_id, Action::Yank { cut: true }, HistoryOp::None, ctx);
-                self.show_toast("Marked for cut", false);
+            ActionId::Yank | ActionId::Cut => {
+                let cut = action_id == ActionId::Cut;
+                let targets = self.workspace.affected_targets(pane_id);
+                {
+                    let pane = &mut self.workspace.panes[pane_id];
+                    pane.visual_anchor = None;
+                    pane.yank_seq += 1;
+                    pane.bump_nav_seq();
+                    if let Some(snap) = &mut pane.snapshot
+                        && !targets.is_empty()
+                    {
+                        snap.yanked = glaza_yazi::YankedState {
+                            is_cut: cut,
+                            paths: targets.clone(),
+                        };
+                    }
+                }
+                self.dispatch_pane(
+                    pane_id,
+                    Action::Yank {
+                        cut,
+                        paths: targets,
+                    },
+                    HistoryOp::None,
+                    ctx,
+                );
+                self.show_toast(
+                    if cut {
+                        "Marked for cut"
+                    } else {
+                        "Yanked to clipboard"
+                    },
+                    false,
+                );
             }
             ActionId::Unyank => {
+                let pane = &mut self.workspace.panes[pane_id];
+                pane.yank_seq += 1;
+                if let Some(snap) = &mut pane.snapshot {
+                    snap.yanked = glaza_yazi::YankedState::default();
+                }
                 self.dispatch_pane(pane_id, Action::Unyank, HistoryOp::None, ctx);
                 self.show_toast("Cleared yank", false);
             }

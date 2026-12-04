@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 use glaza_platform::{archive::extract_archive, fs_meta::file_identity};
 use glaza_yazi_config::{SUPPORTED_SORT_KEYS, split_command_args};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     process::Stdio,
@@ -214,7 +214,16 @@ impl Client {
             Action::ClearSelect => {
                 self.exec(&["escape", "--select"]).await?;
             }
-            Action::Yank { cut } => {
+            Action::Yank { cut, paths } => {
+                if !paths.is_empty() {
+                    let snap = self.snapshot().await?;
+                    let single_hovered = paths.len() == 1
+                        && snap.selected.is_empty()
+                        && snap.hovered.as_deref() == Some(paths[0].as_str());
+                    if !single_hovered {
+                        self.sync_selection_with_snap(&snap, &paths).await?;
+                    }
+                }
                 if cut {
                     self.exec(&["yank", "--cut"]).await?;
                 } else {
@@ -307,22 +316,7 @@ impl Client {
             }
             Action::SelectPaths { paths } => {
                 let snap = self.snapshot().await?;
-                let prev_cursor = snap.cursor;
-                self.exec(&["escape", "--select"]).await?;
-                for path in paths {
-                    if self.hover_path(Path::new(&path)).await.is_ok() {
-                        let _ = self.exec(&["toggle", "--state=on"]).await;
-                    }
-                }
-                let updated = self.snapshot().await?;
-                if !updated.files.is_empty() {
-                    let target_idx = prev_cursor.min(updated.files.len() - 1);
-                    let delta = target_idx as isize - updated.cursor as isize;
-                    if delta != 0 {
-                        let d = delta.to_string();
-                        let _ = self.exec(&["arrow", &d]).await;
-                    }
-                }
+                self.sync_selection_with_snap(&snap, &paths).await?;
             }
             Action::Plugin { name, args } => {
                 ensure!(!name.trim().is_empty(), "Empty Yazi plugin name");
@@ -809,6 +803,50 @@ impl Client {
             }
             time::sleep(Duration::from_millis(30)).await;
         }
+    }
+
+    async fn sync_selection_with_snap(&self, snap: &Snapshot, paths: &[String]) -> Result<()> {
+        let want: HashSet<&str> = paths.iter().map(String::as_str).collect();
+        let current: HashSet<&str> = snap.selected.iter().map(String::as_str).collect();
+        if want == current {
+            return Ok(());
+        }
+
+        self.exec(&["escape", "--select"]).await?;
+        if paths.is_empty() || snap.files.is_empty() {
+            return Ok(());
+        }
+
+        let by_path: HashMap<&str, usize> = snap
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.path.as_str(), i))
+            .collect();
+        let mut indices: Vec<usize> = paths
+            .iter()
+            .filter_map(|p| by_path.get(p.as_str()).copied())
+            .collect();
+        indices.sort_unstable();
+        indices.dedup();
+
+        let mut cur_idx = snap.cursor.min(snap.files.len() - 1);
+        for target_idx in indices {
+            let delta = target_idx as isize - cur_idx as isize;
+            if delta != 0 {
+                let d = delta.to_string();
+                self.exec(&["arrow", &d]).await?;
+                cur_idx = target_idx;
+            }
+            self.exec(&["toggle", "--state=on"]).await?;
+        }
+
+        let restore_delta = snap.cursor.min(snap.files.len() - 1) as isize - cur_idx as isize;
+        if restore_delta != 0 {
+            let d = restore_delta.to_string();
+            let _ = self.exec(&["arrow", &d]).await;
+        }
+        Ok(())
     }
 
     async fn hover_path(&self, target: &Path) -> Result<()> {
