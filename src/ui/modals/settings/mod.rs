@@ -569,15 +569,18 @@ mod tests {
         app.glaza_config.mgr.sort_by = Some("mtime".to_owned());
         app.glaza_config.plugins.disabled.push("git".to_owned());
         app.glaza_config.ui.quicklook_max_mb = Some(128);
+        app.glaza_config.ui.terminal_app = Some("Ghostty".to_owned());
         app.apply_mgr_overlay_live(&ctx);
         let glaza_cfg_on_disk = fs::read_to_string(glaza_dir.join("config.toml")).unwrap();
         assert!(glaza_cfg_on_disk.contains("sort_by = \"mtime\""));
         assert!(glaza_cfg_on_disk.contains("\"git\""));
         assert!(glaza_cfg_on_disk.contains("quicklook_max_mb = 128"));
+        assert!(glaza_cfg_on_disk.contains("terminal_app = \"Ghostty\""));
         assert_eq!(app.yazi_config.mgr.sort_by, "mtime");
         assert!(!app.yazi_config.is_plugin_enabled("git"));
         let reloaded_cfg = GlazaConfig::load_from_dir(&glaza_dir);
         assert_eq!(reloaded_cfg.ui.effective_quicklook_max_mb(), 128);
+        assert_eq!(reloaded_cfg.ui.effective_terminal_app(), "Ghostty");
         assert!(!fs::read_to_string(yazi_dir.join("yazi.toml")).unwrap().contains("mtime"));
 
         // 3. Inline ConfigEditor validation rejects broken TOML without touching disk, then saves valid custom qlmanage rule.

@@ -57,7 +57,8 @@ pub(super) fn draw_open_with(
                     let selected = mc.app.workspace.affected_targets(mc.pane_id);
                     let expanded = expand_yazi_command(&rule.run, Some(path), &selected, &cwd);
                     if rule.block {
-                        let _ = open_shell_in_terminal(&expanded, Path::new(&cwd));
+                        let term = mc.app.glaza_config.ui.effective_terminal_app();
+                        let _ = open_shell_in_terminal(&expanded, Path::new(&cwd), Some(term));
                     } else {
                         mc.app.spawn_shell_task(expanded, false, mc.ctx);
                     }
@@ -160,9 +161,15 @@ pub(super) fn draw_shell(
                 *mc.close_win = true;
             }
         }
+        let term_name = mc
+            .app
+            .glaza_config
+            .ui
+            .effective_terminal_app()
+            .to_owned();
         if ui
-            .button("Terminal.app")
-            .on_hover_text("Launch command in external Terminal.app")
+            .button(&term_name)
+            .on_hover_text(format!("Launch command in {term_name}"))
             .clicked()
             && !cmd.trim().is_empty()
         {
@@ -176,7 +183,7 @@ pub(super) fn draw_shell(
                 .map(|e| e.path.clone());
             let selected = mc.app.workspace.affected_targets(mc.pane_id);
             let expanded = expand_yazi_command(cmd, hovered.as_deref(), &selected, &cwd);
-            if let Err(e) = open_shell_in_terminal(&expanded, Path::new(&cwd)) {
+            if let Err(e) = open_shell_in_terminal(&expanded, Path::new(&cwd), Some(&term_name)) {
                 mc.app.show_toast(format!("{e:#}"), true);
             }
             *mc.close_win = true;

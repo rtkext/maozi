@@ -238,6 +238,8 @@ pub struct GlazaUiConfig {
     pub show_preview: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quicklook_max_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_app: Option<String>,
 }
 
 impl GlazaUiConfig {
@@ -250,6 +252,7 @@ impl GlazaUiConfig {
             && self.row_height.is_none()
             && self.show_preview.is_none()
             && self.quicklook_max_mb.is_none()
+            && self.terminal_app.is_none()
     }
 
     /// Returns the configured Quick Look size limit in MiB (`1..=1024`, default 64 MiB).
@@ -257,6 +260,15 @@ impl GlazaUiConfig {
         self.quicklook_max_mb
             .unwrap_or(DEFAULT_QUICKLOOK_MAX_MB)
             .clamp(1, 1024)
+    }
+
+    /// Returns the external terminal app/executable configured for opening shells (defaults to `Terminal.app`).
+    pub fn effective_terminal_app(&self) -> &str {
+        self.terminal_app
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Terminal.app")
     }
 }
 

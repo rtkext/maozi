@@ -4,7 +4,8 @@ use super::{
     widgets::{tui_bool_row, tui_key_label, tui_section_header, tui_stepper_usize},
 };
 use crate::{state::ConfigEditorState, ui::theme_bridge::UiTheme};
-use eframe::egui::{self, RichText, Stroke, Ui};
+use eframe::egui::{self, FontId, RichText, Stroke, Ui};
+use glaza_platform::KNOWN_TERMINAL_APPS;
 use glaza_yazi_config::{SUPPORTED_SORT_KEYS, escape_toml_str};
 
 const LINEMODE_OPTIONS: &[(&str, &str)] = &[
@@ -335,6 +336,55 @@ pub(super) fn draw_general_tab(
         }
     });
 
+    let term_app = mc.app.glaza_config.ui.effective_terminal_app().to_owned();
+    let mut term_buf = term_app.clone();
+    ui.horizontal(|ui| {
+        tui_key_label(
+            ui,
+            "ui.terminal_app",
+            mc.app.glaza_config.ui.terminal_app.is_some(),
+            t,
+        );
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut term_buf)
+                .desired_width(145.0)
+                .font(FontId::monospace(11.5))
+                .hint_text("Terminal.app / Ghostty / iTerm"),
+        );
+        if resp.changed() {
+            let trimmed = term_buf.trim().to_owned();
+            mc.app.glaza_config.ui.terminal_app =
+                if trimmed.is_empty() || trimmed == "Terminal.app" {
+                    None
+                } else {
+                    Some(trimmed)
+                };
+            mc.app.glaza_config.save_config_toml();
+        }
+        egui::ComboBox::from_id_salt("settings_terminal_app_presets")
+            .width(105.0)
+            .selected_text(RichText::new("Presets").monospace().size(10.5))
+            .show_ui(ui, |ui| {
+                for &preset in KNOWN_TERMINAL_APPS {
+                    let active = term_app == preset;
+                    if ui.selectable_label(active, preset).clicked() {
+                        mc.app.glaza_config.ui.terminal_app = if preset == "Terminal.app" {
+                            None
+                        } else {
+                            Some(preset.to_owned())
+                        };
+                        mc.app.glaza_config.save_config_toml();
+                    }
+                }
+            });
+        ui.label(
+            RichText::new("Terminal for external shell")
+                .monospace()
+                .size(11.0)
+                .color(t.text_muted),
+        );
+    });
+
     let prev_tab = mc.app.yazi_config.preview.tab_size;
     ui.horizontal(|ui| {
         tui_key_label(
@@ -371,7 +421,8 @@ pub(super) fn draw_general_tab(
         let has_overlay = !mc.app.glaza_config.mgr.is_empty()
             || !mc.app.glaza_config.preview.is_empty()
             || mc.app.glaza_config.ui.show_preview.is_some()
-            || mc.app.glaza_config.ui.quicklook_max_mb.is_some();
+            || mc.app.glaza_config.ui.quicklook_max_mb.is_some()
+            || mc.app.glaza_config.ui.terminal_app.is_some();
         if ui
             .add_enabled(
                 has_overlay,
@@ -387,6 +438,7 @@ pub(super) fn draw_general_tab(
             mc.app.glaza_config.preview = Default::default();
             mc.app.glaza_config.ui.show_preview = None;
             mc.app.glaza_config.ui.quicklook_max_mb = None;
+            mc.app.glaza_config.ui.terminal_app = None;
             mc.app.apply_mgr_overlay_live(mc.ctx);
             mc.app
                 .show_toast("Cleared Glaza [mgr]/[preview] overrides — using Yazi defaults", false);

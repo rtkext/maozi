@@ -209,7 +209,10 @@ impl GlazaApp {
                                 .iter()
                                 .any(|tool| expanded.contains(tool));
                         if needs_tty {
-                            if let Err(e) = open_shell_in_terminal(&expanded, Path::new(&cwd)) {
+                            let term = self.glaza_config.ui.effective_terminal_app().to_owned();
+                            if let Err(e) =
+                                open_shell_in_terminal(&expanded, Path::new(&cwd), Some(&term))
+                            {
                                 self.show_toast(format!("{e:#}"), true);
                             }
                         } else if block {
