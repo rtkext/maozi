@@ -76,6 +76,7 @@ fn draw_terminal_titlebar(mc: &mut ModalCtx<'_>, ui: &mut Ui, total_w: f32, t: &
         .inner_margin(Margin::symmetric(12, 7))
         .show(ui, |ui| {
             ui.set_width((total_w - 24.0).max(200.0));
+            ui.style_mut().interaction.selectable_labels = false;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
 
@@ -376,6 +377,7 @@ fn draw_terminal_statusline(ui: &mut Ui, total_w: f32, t: &UiTheme) {
         .inner_margin(Margin::symmetric(12, 4))
         .show(ui, |ui| {
             ui.set_width((total_w - 24.0).max(200.0));
+            ui.style_mut().interaction.selectable_labels = false;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 draw_pill(ui, "CONFIG", t.mode_normal_bg, t.mode_normal_fg);

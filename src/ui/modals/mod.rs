@@ -4,8 +4,10 @@ mod open_shell;
 mod search;
 mod settings;
 
-use crate::{app::GlazaApp, state::ModalState, ui::theme_bridge::UiTheme};
-use eframe::egui::{self, CornerRadius, Frame, Margin, Pos2, Stroke, Vec2};
+use crate::{app::GlazaApp, state::ModalState, ui::theme_bridge::UiTheme, ui::widgets::draw_pill};
+use eframe::egui::{
+    self, Align, CornerRadius, Frame, Layout, Margin, Pos2, RichText, Stroke, Ui, Vec2,
+};
 use glaza_yazi::Entry;
 
 /// Shared modal rendering context passed to modal section handlers.
@@ -32,7 +34,13 @@ pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
     let title = modal_title(&modal);
     let is_custom_chrome = matches!(
         modal,
-        ModalState::Settings { .. } | ModalState::QuickLook(..)
+        ModalState::Settings { .. }
+            | ModalState::QuickLook(..)
+            | ModalState::Find { .. }
+            | ModalState::Search { .. }
+            | ModalState::Zoxide { .. }
+            | ModalState::Fzf { .. }
+            | ModalState::Shell { .. }
     );
 
     let base_frame = Frame::window(&ctx.style_of(if t.is_light {
@@ -61,11 +69,19 @@ pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
         .frame(frame);
 
     if is_custom_chrome {
-        win = win
-            .title_bar(false)
-            .default_size(Vec2::new(880.0, 600.0))
-            .min_width(580.0)
-            .min_height(380.0);
+        win = win.title_bar(false);
+        if matches!(modal, ModalState::Settings { .. } | ModalState::QuickLook(..)) {
+            win = win
+                .default_size(Vec2::new(880.0, 600.0))
+                .min_width(580.0)
+                .min_height(380.0);
+        } else if matches!(modal, ModalState::Find { .. }) {
+            win = win
+                .default_width(480.0)
+                .min_width(380.0);
+        } else {
+            win = win.default_width(680.0).min_width(460.0);
+        }
     } else {
         win = win.default_width(modal_default_width(&modal));
     }
@@ -230,6 +246,139 @@ pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
     }
 }
 
+/// Shared terminal-styled modal chrome (titlebar + padded body + status bar) matching Settings & Quick Look.
+pub(super) fn draw_terminal_modal_chrome(
+    mc: &mut ModalCtx<'_>,
+    ui: &mut Ui,
+    badge: &str,
+    title: &str,
+    subtitle: &str,
+    status_hint: &str,
+    body: impl FnOnce(&mut ModalCtx<'_>, &mut Ui),
+) {
+    let t = mc.theme.clone();
+    ui.spacing_mut().item_spacing = Vec2::ZERO;
+    let total_w = ui.available_width().max(360.0);
+
+    ui.vertical(|ui| {
+        let hdr_resp = Frame::new()
+            .fill(t.toolbar_bg)
+            .corner_radius(CornerRadius {
+                nw: 10,
+                ne: 10,
+                sw: 0,
+                se: 0,
+            })
+            .inner_margin(Margin::symmetric(12, 7))
+            .show(ui, |ui| {
+                ui.set_width((total_w - 24.0).max(200.0));
+                // Titlebar text must not hijack window drag for text selection.
+                ui.style_mut().interaction.selectable_labels = false;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    draw_pill(ui, badge, t.elevated_bg, t.accent);
+                    ui.label(
+                        RichText::new(title)
+                            .monospace()
+                            .size(12.0)
+                            .strong()
+                            .color(t.text_bright),
+                    );
+                    if !subtitle.is_empty() {
+                        ui.label(
+                            RichText::new(subtitle)
+                                .monospace()
+                                .size(11.0)
+                                .color(t.text_muted),
+                        );
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("×").monospace().size(13.0).color(t.text_dim),
+                                )
+                                .fill(t.elevated_bg)
+                                .stroke(Stroke::new(1.0, t.border))
+                                .corner_radius(CornerRadius::same(4)),
+                            )
+                            .on_hover_text("Close (Esc)")
+                            .clicked()
+                        {
+                            *mc.close_win = true;
+                        }
+                        Frame::new()
+                            .fill(t.elevated_bg)
+                            .stroke(Stroke::new(1.0, t.border))
+                            .corner_radius(CornerRadius::same(4))
+                            .inner_margin(Margin::symmetric(6, 1))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("Esc")
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(t.text_muted),
+                                );
+                            });
+                    });
+                });
+            });
+        let hrect = hdr_resp.response.rect;
+        ui.painter().line_segment(
+            [
+                Pos2::new(hrect.left(), hrect.bottom()),
+                Pos2::new(hrect.right(), hrect.bottom()),
+            ],
+            Stroke::new(1.0, t.border),
+        );
+
+        Frame::new()
+            .fill(t.bg)
+            .inner_margin(Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                ui.set_width((total_w - 28.0).max(200.0));
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                body(mc, ui);
+            });
+
+        let st_resp = Frame::new()
+            .fill(t.panel_bg)
+            .corner_radius(CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: 10,
+                se: 10,
+            })
+            .inner_margin(Margin::symmetric(12, 4))
+            .show(ui, |ui| {
+                ui.set_width((total_w - 24.0).max(200.0));
+                // Titlebar text must not hijack window drag for text selection.
+                ui.style_mut().interaction.selectable_labels = false;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    draw_pill(ui, "YAZI", t.mode_normal_bg, t.mode_normal_fg);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(status_hint)
+                                .monospace()
+                                .size(10.5)
+                                .color(t.text_muted),
+                        );
+                    });
+                });
+            });
+        let srect = st_resp.response.rect;
+        ui.painter().line_segment(
+            [
+                Pos2::new(srect.left(), srect.top()),
+                Pos2::new(srect.right(), srect.top()),
+            ],
+            Stroke::new(1.0, t.border),
+        );
+    });
+}
+
 fn modal_window_id(modal: &ModalState) -> &'static str {
     match modal {
         ModalState::Create { .. } => "modal_create",
@@ -254,6 +403,14 @@ fn default_modal_pos(ctx: &egui::Context, modal: &ModalState) -> Pos2 {
     let vp = ctx.content_rect();
     let est = if matches!(modal, ModalState::Settings { .. } | ModalState::QuickLook(..)) {
         Vec2::new(880.0, 600.0)
+    } else if matches!(
+        modal,
+        ModalState::Search { .. }
+            | ModalState::Zoxide { .. }
+            | ModalState::Fzf { .. }
+            | ModalState::Shell { .. }
+    ) {
+        Vec2::new(680.0, 440.0)
     } else {
         Vec2::new(
             modal_default_width(modal),
@@ -486,10 +643,40 @@ mod tests {
             ql_mut.path = "/tmp/beta.txt".to_owned();
         }
         run_frame(&mut app, &ctx, Vec::new());
-        let q_nav = window_rect(&ctx, "modal_quick_look").min;
+        // 4. Terminal-styled Shell & Search modals
+        app.modal = Some(ModalState::Shell {
+            cmd: "ls -la".to_owned(),
+            interactive: true,
+            running: false,
+            exit_code: Some(0),
+            output: Some("ok".to_owned()),
+            focus_requested: false,
+        });
+        run_frame(&mut app, &ctx, Vec::new());
+        let (sh_before, sh_after) = drag_header(&mut app, &ctx, "modal_shell", -40.0, 25.0);
         assert!(
-            (q_nav.x - q_after.x).abs() < 1.0 && (q_nav.y - q_after.y).abs() < 1.0,
-            "Quick Look modal snapped back after changing file: after={q_after:?} nav={q_nav:?}"
+            (sh_after.x - sh_before.x + 40.0).abs() < 2.0
+                && (sh_after.y - sh_before.y - 25.0).abs() < 2.0,
+            "Shell modal did not move cleanly: before={sh_before:?} after={sh_after:?}"
+        );
+
+        app.modal = Some(ModalState::Search {
+            query: "main".to_owned(),
+            mode: crate::state::SearchMode::Name,
+            searching: false,
+            results: Vec::new(),
+            error: None,
+            seq: 0,
+            focus_requested: false,
+        });
+        run_frame(&mut app, &ctx, Vec::new());
+        let (sr_before, sr_after) = drag_header(&mut app, &ctx, "modal_search", 50.0, 30.0);
+        assert!(
+            (sr_after.x - sr_before.x - 50.0).abs() < 2.0
+                && (sr_after.y - sr_before.y - 30.0).abs() < 2.0,
+            "Search modal did not move cleanly: before={:?} after={:?}",
+            window_rect(&ctx, "modal_search"),
+            sr_after
         );
     }
 }

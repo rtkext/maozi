@@ -1,5 +1,6 @@
-use super::ModalCtx;
-use eframe::egui::{self, FontId, Key, RichText, ScrollArea, Ui};
+use super::{ModalCtx, draw_terminal_modal_chrome};
+use crate::ui::widgets::draw_pill;
+use eframe::egui::{self, CornerRadius, FontId, Frame, Key, Margin, RichText, ScrollArea, Stroke, Ui};
 use glaza_platform::{open_shell_in_terminal, open_with_application, open_with_default};
 use glaza_yazi_config::{OpenerRule, expand_yazi_command};
 use std::path::{Path, PathBuf};
@@ -131,83 +132,139 @@ pub(super) fn draw_shell(
     output: &mut Option<String>,
     focus_requested: &mut bool,
 ) {
-    let t = mc.theme;
-    ui.label(
-        RichText::new("Placeholders: %h = hovered file, %s = selected files, %d = current directory")
-            .color(t.text_dim),
-    );
-    ui.horizontal(|ui| {
-        let resp = ui.add(
-            egui::TextEdit::singleline(cmd)
-                .desired_width(420.0)
-                .hint_text("e.g. ls -la or code %h")
-                .font(FontId::monospace(12.5)),
-        );
-        if *focus_requested {
-            resp.request_focus();
-            *focus_requested = false;
-        }
-        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        if (ui.add_enabled(!*running, egui::Button::new("Run")).clicked() || enter)
-            && !cmd.trim().is_empty()
-        {
-            if interactive {
-                *running = true;
-                *exit_code = None;
-                *output = None;
-                mc.app.spawn_shell_task(cmd.clone(), true, mc.ctx);
-            } else {
-                mc.app.spawn_shell_task(cmd.clone(), false, mc.ctx);
+    let badge = if interactive { "BLOCK" } else { "BG" };
+    let title = if interactive {
+        "Shell (Interactive / Blocking)"
+    } else {
+        "Shell (Background)"
+    };
+    let subtitle = "%h hovered · %s selected · %d cwd";
+    let term_name = mc
+        .app
+        .glaza_config
+        .ui
+        .effective_terminal_app()
+        .to_owned();
+    let status_hint = format!("[Enter] Run  ·  External: {term_name}  ·  [Esc] Close");
+
+    draw_terminal_modal_chrome(mc, ui, badge, title, subtitle, &status_hint, |mc, ui| {
+        let t = mc.theme;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let input_w = (ui.available_width() - 185.0).max(200.0);
+            let resp = Frame::new()
+                .fill(t.panel_bg)
+                .stroke(Stroke::new(1.0, t.border_strong))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    let r = ui.add(
+                        egui::TextEdit::singleline(cmd)
+                            .desired_width(input_w)
+                            .frame(Frame::NONE)
+                            .hint_text("e.g. ls -la or code %h")
+                            .font(FontId::monospace(12.5)),
+                    );
+                    if *focus_requested {
+                        r.request_focus();
+                        *focus_requested = false;
+                    }
+                    r
+                })
+                .inner;
+
+            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if (ui
+                .add_enabled(
+                    !*running,
+                    egui::Button::new(
+                        RichText::new("Run")
+                            .monospace()
+                            .size(11.0)
+                            .color(t.accent_ink),
+                    )
+                    .fill(t.accent)
+                    .corner_radius(CornerRadius::same(4)),
+                )
+                .clicked()
+                || enter)
+                && !cmd.trim().is_empty()
+            {
+                if interactive {
+                    *running = true;
+                    *exit_code = None;
+                    *output = None;
+                    mc.app.spawn_shell_task(cmd.clone(), true, mc.ctx);
+                } else {
+                    mc.app.spawn_shell_task(cmd.clone(), false, mc.ctx);
+                    *mc.close_win = true;
+                }
+            }
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(&term_name)
+                            .monospace()
+                            .size(11.0)
+                            .color(t.text),
+                    )
+                    .fill(t.elevated_bg)
+                    .stroke(Stroke::new(1.0, t.border))
+                    .corner_radius(CornerRadius::same(4)),
+                )
+                .on_hover_text(format!("Launch command in {term_name}"))
+                .clicked()
+                && !cmd.trim().is_empty()
+            {
+                let cwd = mc.app.workspace.panes[mc.pane_id]
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.cwd.clone())
+                    .unwrap_or_else(|| "/".into());
+                let hovered = mc.app.workspace.panes[mc.pane_id]
+                    .hovered_entry()
+                    .map(|e| e.path.clone());
+                let selected = mc.app.workspace.affected_targets(mc.pane_id);
+                let expanded = expand_yazi_command(cmd, hovered.as_deref(), &selected, &cwd);
+                if let Err(e) = open_shell_in_terminal(&expanded, Path::new(&cwd), Some(&term_name)) {
+                    mc.app.show_toast(format!("{e:#}"), true);
+                }
                 *mc.close_win = true;
             }
-        }
-        let term_name = mc
-            .app
-            .glaza_config
-            .ui
-            .effective_terminal_app()
-            .to_owned();
-        if ui
-            .button(&term_name)
-            .on_hover_text(format!("Launch command in {term_name}"))
-            .clicked()
-            && !cmd.trim().is_empty()
-        {
-            let cwd = mc.app.workspace.panes[mc.pane_id]
-                .snapshot
-                .as_ref()
-                .map(|s| s.cwd.clone())
-                .unwrap_or_else(|| "/".into());
-            let hovered = mc.app.workspace.panes[mc.pane_id]
-                .hovered_entry()
-                .map(|e| e.path.clone());
-            let selected = mc.app.workspace.affected_targets(mc.pane_id);
-            let expanded = expand_yazi_command(cmd, hovered.as_deref(), &selected, &cwd);
-            if let Err(e) = open_shell_in_terminal(&expanded, Path::new(&cwd), Some(&term_name)) {
-                mc.app.show_toast(format!("{e:#}"), true);
+        });
+
+        ui.horizontal(|ui| {
+            if *running {
+                draw_pill(ui, "RUNNING", t.elevated_bg, t.amber);
+                ui.label(
+                    RichText::new("Executing command…")
+                        .monospace()
+                        .size(11.0)
+                        .color(t.text_dim),
+                );
+            } else if let Some(code) = exit_code {
+                let col = if *code == 0 { t.green } else { t.red };
+                draw_pill(ui, &format!("EXIT {code}"), t.elevated_bg, col);
             }
-            *mc.close_win = true;
+        });
+
+        if let Some(out) = output {
+            let mut text = out.clone();
+            Frame::new()
+                .fill(t.panel_bg)
+                .stroke(Stroke::new(1.0, t.border))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::same(8))
+                .show(ui, |ui| {
+                    ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut text)
+                                .desired_width(f32::INFINITY)
+                                .frame(Frame::NONE)
+                                .font(FontId::monospace(12.0)),
+                        );
+                    });
+                });
         }
     });
-    if *running {
-        ui.label(RichText::new("Running command…").monospace().color(t.amber));
-    }
-    if let Some(code) = exit_code {
-        let col = if *code == 0 { t.green } else { t.red };
-        ui.label(
-            RichText::new(format!("Exited with status {code}"))
-                .monospace()
-                .color(col),
-        );
-    }
-    if let Some(out) = output {
-        let mut text = out.clone();
-        ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut text)
-                    .desired_width(f32::INFINITY)
-                    .font(FontId::monospace(12.0)),
-            );
-        });
-    }
 }
