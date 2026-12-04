@@ -5,6 +5,7 @@ pub mod archive;
 pub mod fs_meta;
 pub mod launch;
 pub mod macos_apps;
+pub mod media;
 pub mod quicklook;
 pub mod shell;
 
@@ -21,5 +22,9 @@ pub use launch::{
     reveal_in_finder,
 };
 pub use macos_apps::list_applications_for_path;
+pub use media::{
+    DecodedPlatformImage, decode_image_with_platform, is_disk_image_path,
+    is_image_metadata_path, read_disk_image_metadata_rows, read_image_metadata_rows,
+};
 pub use quicklook::{QuickLookHandle, toggle_quick_look};
 pub use shell::{describe_file_with_tool, query_zoxide, run_shell_command};
