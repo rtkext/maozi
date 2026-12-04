@@ -645,6 +645,52 @@ fn draw_general_tab(
         mc.app.glaza_config.save_config_toml();
     }
 
+    let ql_max_mb = mc.app.glaza_config.ui.effective_quicklook_max_mb();
+    ui.horizontal(|ui| {
+        tui_key_label(
+            ui,
+            "ui.quicklook_max_mb",
+            mc.app.glaza_config.ui.quicklook_max_mb.is_some(),
+            t,
+        );
+        let mut next_mb: Option<u64> = None;
+        if ui.small_button("−8").clicked() {
+            next_mb = Some(ql_max_mb.saturating_sub(8).max(1));
+        }
+        ui.label(
+            RichText::new(format!("{ql_max_mb} MB"))
+                .monospace()
+                .size(11.5)
+                .strong()
+                .color(t.text_bright),
+        );
+        if ui.small_button("+8").clicked() {
+            next_mb = Some((ql_max_mb + 8).min(1024));
+        }
+        for preset in [24u64, 64, 128, 256] {
+            let active = ql_max_mb == preset;
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(format!("{preset}M"))
+                            .monospace()
+                            .size(10.5)
+                            .color(if active { t.accent } else { t.text_dim }),
+                    )
+                    .fill(t.panel_bg)
+                    .stroke(Stroke::new(1.0, if active { t.accent } else { t.border })),
+                )
+                .clicked()
+            {
+                next_mb = Some(preset);
+            }
+        }
+        if let Some(mb) = next_mb {
+            mc.app.glaza_config.ui.quicklook_max_mb = Some(mb);
+            mc.app.glaza_config.save_config_toml();
+        }
+    });
+
     let prev_tab = mc.app.yazi_config.preview.tab_size;
     ui.horizontal(|ui| {
         tui_key_label(
@@ -680,7 +726,8 @@ fn draw_general_tab(
     ui.horizontal(|ui| {
         let has_overlay = !mc.app.glaza_config.mgr.is_empty()
             || !mc.app.glaza_config.preview.is_empty()
-            || mc.app.glaza_config.ui.show_preview.is_some();
+            || mc.app.glaza_config.ui.show_preview.is_some()
+            || mc.app.glaza_config.ui.quicklook_max_mb.is_some();
         if ui
             .add_enabled(
                 has_overlay,
@@ -695,6 +742,7 @@ fn draw_general_tab(
             mc.app.glaza_config.mgr = Default::default();
             mc.app.glaza_config.preview = Default::default();
             mc.app.glaza_config.ui.show_preview = None;
+            mc.app.glaza_config.ui.quicklook_max_mb = None;
             mc.app.apply_mgr_overlay_live(mc.ctx);
             mc.app
                 .show_toast("Cleared Glaza [mgr]/[preview] overrides — using Yazi defaults", false);
@@ -2377,12 +2425,16 @@ mod tests {
         // 2. Writing to Glaza overlay leaves yazi.toml untouched and persists ~/.config/glaza/config.toml.
         app.glaza_config.mgr.sort_by = Some("mtime".to_owned());
         app.glaza_config.plugins.disabled.push("git".to_owned());
+        app.glaza_config.ui.quicklook_max_mb = Some(128);
         app.apply_mgr_overlay_live(&ctx);
         let glaza_cfg_on_disk = fs::read_to_string(glaza_dir.join("config.toml")).unwrap();
         assert!(glaza_cfg_on_disk.contains("sort_by = \"mtime\""));
         assert!(glaza_cfg_on_disk.contains("\"git\""));
+        assert!(glaza_cfg_on_disk.contains("quicklook_max_mb = 128"));
         assert_eq!(app.yazi_config.mgr.sort_by, "mtime");
         assert!(!app.yazi_config.is_plugin_enabled("git"));
+        let reloaded_cfg = GlazaConfig::load_from_dir(&glaza_dir);
+        assert_eq!(reloaded_cfg.ui.effective_quicklook_max_mb(), 128);
         assert!(!fs::read_to_string(yazi_dir.join("yazi.toml")).unwrap().contains("mtime"));
 
         // 3. Inline ConfigEditor validation rejects broken TOML without touching disk, then saves valid custom qlmanage rule.

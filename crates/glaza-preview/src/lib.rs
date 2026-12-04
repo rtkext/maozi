@@ -11,10 +11,10 @@ pub mod sha256;
 pub use highlight::{
     HighlightedSpan, LineHighlight, TokenKind, detect_language, highlight_line,
 };
-pub use loader::read_preview;
+pub use loader::{read_preview, read_preview_with_limits};
 pub use metadata::read_metadata;
 pub use model::{
-    FileMetadata, MAX_PREVIEW_IMAGE_DIM, PreviewData, PreviewDirItem, SearchResult,
+    FileMetadata, MAX_PREVIEW_IMAGE_DIM, PreviewData, PreviewDirItem, PreviewLimits, SearchResult,
     guess_mime_for_path,
 };
 pub use search::search_files;
@@ -128,5 +128,32 @@ mod tests {
         let hits = walk_search_name(&dir, "hello", false);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name, "hello.rs");
+
+        // PreviewLimits enforces custom size caps (allowing 25M+ PNGs when configured above 24M).
+        let img_len = fs::metadata(&img_path).unwrap().len();
+        let tight = crate::PreviewLimits {
+            max_image_bytes: img_len.saturating_sub(1),
+            ..Default::default()
+        };
+        assert!(matches!(
+            crate::read_preview_with_limits(img_path.to_str().unwrap(), false, 1, Some(&seq), tight)
+                .await
+                .unwrap(),
+            PreviewData::Binary { .. }
+        ));
+        let generous = crate::PreviewLimits::for_quicklook(32);
+        assert!(generous.max_image_bytes > 25 * 1024 * 1024);
+        assert!(matches!(
+            crate::read_preview_with_limits(
+                img_path.to_str().unwrap(),
+                false,
+                1,
+                Some(&seq),
+                generous
+            )
+            .await
+            .unwrap(),
+            PreviewData::Image { .. }
+        ));
     }
 }

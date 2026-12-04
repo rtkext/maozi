@@ -1,6 +1,9 @@
 //! Asynchronous preview dispatcher across directory, image, archive, text, and binary handlers.
 
-use crate::{handlers, model::PreviewData};
+use crate::{
+    handlers,
+    model::{PreviewData, PreviewLimits},
+};
 use anyhow::{Context, Result, ensure};
 use glaza_platform::archive::{archive_format, list_archive_entries};
 use std::{
@@ -13,12 +16,30 @@ pub(crate) fn is_cancelled(seq: u64, latest_seq: Option<&AtomicU64>) -> bool {
     latest_seq.is_some_and(|cur| cur.load(Ordering::Relaxed) != seq)
 }
 
-/// Loads a preview payload for an absolute path, supporting cancellation via `seq` / `latest_seq`.
+/// Loads a preview payload using default size/line limits.
 pub async fn read_preview(
     path_str: &str,
     show_hidden: bool,
     seq: u64,
     latest_seq: Option<&AtomicU64>,
+) -> Result<PreviewData> {
+    read_preview_with_limits(
+        path_str,
+        show_hidden,
+        seq,
+        latest_seq,
+        PreviewLimits::default(),
+    )
+    .await
+}
+
+/// Loads a preview payload for an absolute path honoring `limits` and `seq` / `latest_seq` cancellation.
+pub async fn read_preview_with_limits(
+    path_str: &str,
+    show_hidden: bool,
+    seq: u64,
+    latest_seq: Option<&AtomicU64>,
+    limits: PreviewLimits,
 ) -> Result<PreviewData> {
     if is_cancelled(seq, latest_seq) {
         return Ok(PreviewData::Cancelled);
@@ -53,9 +74,13 @@ pub async fn read_preview(
         });
     }
 
-    if let Some(img_preview) =
-        handlers::image::read_image_preview(path, total_bytes, seq, latest_seq)
-    {
+    if let Some(img_preview) = handlers::image::read_image_preview_with_limit(
+        path,
+        total_bytes,
+        seq,
+        latest_seq,
+        limits.max_image_bytes,
+    ) {
         return Ok(img_preview);
     }
 
@@ -74,7 +99,12 @@ pub async fn read_preview(
         return Ok(PreviewData::Cancelled);
     }
 
-    if let Some(text_preview) = handlers::text::read_text_preview(path, total_bytes)? {
+    if let Some(text_preview) = handlers::text::read_text_preview_with_limit(
+        path,
+        total_bytes,
+        limits.max_text_bytes,
+        limits.max_text_lines,
+    )? {
         return Ok(text_preview);
     }
 

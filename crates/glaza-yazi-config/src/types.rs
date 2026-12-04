@@ -218,6 +218,9 @@ pub enum KeymapMode {
     StrictYazi,
 }
 
+/// Default Quick Look file size ceiling in MiB.
+pub const DEFAULT_QUICKLOOK_MAX_MB: u64 = 64;
+
 /// `[ui]` section of `~/.config/glaza/config.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GlazaUiConfig {
@@ -233,6 +236,8 @@ pub struct GlazaUiConfig {
     pub row_height: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_preview: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quicklook_max_mb: Option<u64>,
 }
 
 impl GlazaUiConfig {
@@ -244,6 +249,14 @@ impl GlazaUiConfig {
             && self.body_size.is_none()
             && self.row_height.is_none()
             && self.show_preview.is_none()
+            && self.quicklook_max_mb.is_none()
+    }
+
+    /// Returns the configured Quick Look size limit in MiB (`1..=1024`, default 64 MiB).
+    pub fn effective_quicklook_max_mb(&self) -> u64 {
+        self.quicklook_max_mb
+            .unwrap_or(DEFAULT_QUICKLOOK_MAX_MB)
+            .clamp(1, 1024)
     }
 }
 

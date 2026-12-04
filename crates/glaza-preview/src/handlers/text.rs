@@ -11,11 +11,21 @@ use std::{fs, io::Read, path::Path};
 ///
 /// Returns `Ok(None)` when the file contains NUL bytes or invalid non-truncated UTF-8.
 pub fn read_text_preview(path: &Path, total_bytes: u64) -> Result<Option<PreviewData>> {
+    read_text_preview_with_limit(path, total_bytes, MAX_TEXT_BYTES, MAX_TEXT_LINES)
+}
+
+/// Reads up to `max_bytes` and `max_lines` from a UTF-8 text file.
+pub fn read_text_preview_with_limit(
+    path: &Path,
+    total_bytes: u64,
+    max_bytes: usize,
+    max_lines: usize,
+) -> Result<Option<PreviewData>> {
     let mut file = fs::File::open(path)
         .with_context(|| format!("Could not open {}", path.display()))?;
-    let mut buf = Vec::with_capacity(MAX_TEXT_BYTES.min(total_bytes as usize) + 1);
+    let mut buf = Vec::with_capacity(max_bytes.min(total_bytes as usize) + 1);
     file.by_ref()
-        .take((MAX_TEXT_BYTES + 1) as u64)
+        .take((max_bytes + 1) as u64)
         .read_to_end(&mut buf)?;
 
     let probe_len = buf.len().min(8192);
@@ -23,9 +33,9 @@ pub fn read_text_preview(path: &Path, total_bytes: u64) -> Result<Option<Preview
         return Ok(None);
     }
 
-    let mut truncated = buf.len() > MAX_TEXT_BYTES;
+    let mut truncated = buf.len() > max_bytes;
     if truncated {
-        buf.truncate(MAX_TEXT_BYTES);
+        buf.truncate(max_bytes);
     }
     let text = match std::str::from_utf8(&buf) {
         Ok(s) => s.to_owned(),
@@ -43,7 +53,7 @@ pub fn read_text_preview(path: &Path, total_bytes: u64) -> Result<Option<Preview
     let mut lines_out = String::new();
     let mut line_count = 0usize;
     for (idx, line) in text.split_inclusive('\n').enumerate() {
-        if idx >= MAX_TEXT_LINES {
+        if idx >= max_lines {
             truncated = true;
             break;
         }

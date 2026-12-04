@@ -7,13 +7,14 @@ use glaza_platform::{
     is_archive_path, list_applications_for_path, open_with_default, run_shell_command,
     toggle_quick_look,
 };
-use glaza_preview::read_preview;
+use glaza_preview::{PreviewData, PreviewLimits, read_preview_with_limits};
 use glaza_yazi::{Action, Client, Entry, Snapshot, find_paste_conflicts};
 use glaza_yazi_config::expand_yazi_command;
 use std::{
     fs,
     future::Future,
     path::{Path, PathBuf},
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
@@ -32,12 +33,14 @@ impl GlazaApp {
         let tx = self.tx.clone();
         let ctx_clone = ctx.clone();
         let lock = self.op_lock.clone();
+        let yank_seq = self.workspace.panes[pane_id].yank_seq;
         self.runtime.spawn(async move {
             let _guard = lock.lock().await;
             let result = task.await.map_err(|e| format!("{e:#}"));
             let _ = tx.send(AppEvent::Snapshot {
                 pane_id,
                 nav_seq,
+                yank_seq,
                 history,
                 result: Box::new(result),
             });
@@ -64,7 +67,7 @@ impl GlazaApp {
 
     /// Browse a directory (or the current directory if `path` is `None`) in `pane_id`.
     pub(crate) fn browse_pane(
-        &self,
+        &mut self,
         pane_id: usize,
         path: Option<String>,
         history: HistoryOp,
@@ -73,7 +76,10 @@ impl GlazaApp {
         let Some((client, switch_to)) = self.ensure_tab_prefix(pane_id) else {
             return;
         };
-        let nav_seq = self.workspace.panes[pane_id].nav_seq;
+        let nav_seq = self.workspace.panes[pane_id].bump_nav_seq();
+        if let Some(target) = &path {
+            self.workspace.panes[pane_id].pending_cwd = Some(target.clone());
+        }
         self.spawn_yazi(pane_id, nav_seq, history, ctx, async move {
             if let Some(tab) = switch_to {
                 client.dispatch(Action::TabSwitch { index: tab }).await?;
@@ -123,21 +129,26 @@ impl GlazaApp {
         orig_index: usize,
         ctx: &egui::Context,
     ) {
-        let visual_paths = {
+        let (visual_paths, nav_seq, latest_nav) = {
             let pane = &mut self.workspace.panes[pane_id];
-            let Some(snap) = pane.snapshot.as_mut() else {
-                return;
-            };
-            if snap.files.is_empty() {
+            if pane
+                .snapshot
+                .as_ref()
+                .is_none_or(|s| s.files.is_empty())
+            {
                 return;
             }
+            let nav_seq = pane.bump_nav_seq();
+            let latest_nav = pane.latest_nav_seq.clone();
+            let visual_anchor = pane.visual_anchor;
+            pane.scroll_to_cursor = true;
+
+            let snap = pane.snapshot.as_mut().unwrap();
             let clamped = orig_index.min(snap.files.len() - 1);
             snap.cursor = clamped;
             snap.hovered = Some(snap.files[clamped].path.clone());
-            pane.nav_seq += 1;
-            pane.scroll_to_cursor = true;
 
-            if let Some(anchor) = pane.visual_anchor {
+            let vp = if let Some(anchor) = visual_anchor {
                 let lo = anchor.min(clamped);
                 let hi = anchor.max(clamped).min(snap.files.len() - 1);
                 let paths: Vec<String> = snap.files[lo..=hi]
@@ -148,7 +159,8 @@ impl GlazaApp {
                 Some((clamped, paths))
             } else {
                 None
-            }
+            };
+            (vp, nav_seq, latest_nav)
         };
 
         if pane_id == self.workspace.active_pane {
@@ -158,13 +170,31 @@ impl GlazaApp {
             let Some((client, switch_to)) = self.ensure_tab_prefix(pane_id) else {
                 return;
             };
-            let nav_seq = self.workspace.panes[pane_id].nav_seq;
-            self.spawn_yazi(pane_id, nav_seq, HistoryOp::None, ctx, async move {
-                if let Some(tab) = switch_to {
-                    client.dispatch(Action::TabSwitch { index: tab }).await?;
+            let tx = self.tx.clone();
+            let ctx_clone = ctx.clone();
+            let lock = self.op_lock.clone();
+            let yank_seq = self.workspace.panes[pane_id].yank_seq;
+            self.runtime.spawn(async move {
+                let _guard = lock.lock().await;
+                if latest_nav.load(Ordering::Relaxed) != nav_seq {
+                    return;
                 }
-                client.dispatch(Action::SelectPaths { paths }).await?;
-                client.dispatch(Action::HoverIndex { index: clamped }).await
+                let result: anyhow::Result<Snapshot> = async {
+                    if let Some(tab) = switch_to {
+                        client.dispatch(Action::TabSwitch { index: tab }).await?;
+                    }
+                    client.dispatch(Action::SelectPaths { paths }).await?;
+                    client.dispatch(Action::HoverIndex { index: clamped }).await
+                }
+                .await;
+                let _ = tx.send(AppEvent::Snapshot {
+                    pane_id,
+                    nav_seq,
+                    yank_seq,
+                    history: HistoryOp::None,
+                    result: Box::new(result.map_err(|e| format!("{e:#}"))),
+                });
+                ctx_clone.request_repaint();
             });
         } else {
             self.dispatch_pane(
@@ -249,6 +279,7 @@ impl GlazaApp {
                     let _ = tx.send(AppEvent::Snapshot {
                         pane_id: 1,
                         nav_seq: 0,
+                        yank_seq: 0,
                         history: HistoryOp::None,
                         result: Box::new(res),
                     });
@@ -282,6 +313,7 @@ impl GlazaApp {
                     let _ = tx.send(AppEvent::Snapshot {
                         pane_id: 1,
                         nav_seq: 0,
+                        yank_seq: 0,
                         history: HistoryOp::None,
                         result: Box::new(Ok(snap1)),
                     });
@@ -293,6 +325,7 @@ impl GlazaApp {
                 let _ = tx.send(AppEvent::Snapshot {
                     pane_id: 0,
                     nav_seq: 0,
+                    yank_seq: 0,
                     history: HistoryOp::None,
                     result: Box::new(res0),
                 });
@@ -387,6 +420,7 @@ impl GlazaApp {
             let _ = tx.send(AppEvent::Snapshot {
                 pane_id: active_pane,
                 nav_seq: 0,
+                yank_seq: 0,
                 history: HistoryOp::None,
                 result: Box::new(res.map_err(|e| format!("{e:#}"))),
             });
@@ -397,7 +431,8 @@ impl GlazaApp {
     /// Paste yanked entries into the active pane, prompting on destination conflicts unless `force`.
     pub(crate) fn perform_paste(&mut self, force: bool, ctx: &egui::Context) {
         let pane_id = self.workspace.active_pane;
-        let Some(snap) = &self.workspace.panes[pane_id].snapshot else {
+        let pane = &self.workspace.panes[pane_id];
+        let Some(snap) = &pane.snapshot else {
             return;
         };
         if snap.yanked.paths.is_empty() {
@@ -405,7 +440,8 @@ impl GlazaApp {
             return;
         }
         if !force {
-            let conflicts = find_paste_conflicts(Path::new(&snap.cwd), &snap.yanked.paths);
+            let dest = pane.pending_cwd.as_deref().unwrap_or(&snap.cwd);
+            let conflicts = find_paste_conflicts(Path::new(dest), &snap.yanked.paths);
             if !conflicts.is_empty() {
                 self.modal = Some(ModalState::OverwritePaste {
                     conflicts,
@@ -460,12 +496,18 @@ impl GlazaApp {
             let _guard = lock.lock().await;
             let res: anyhow::Result<()> = async {
                 client.dispatch(Action::TabSwitch { index: src_tab }).await?;
-                client.dispatch(Action::Yank { cut: false }).await?;
+                client
+                    .dispatch(Action::Yank {
+                        cut: false,
+                        paths: targets.clone(),
+                    })
+                    .await?;
                 client.dispatch(Action::TabSwitch { index: dst_tab }).await?;
                 let dst_snap = client.dispatch(Action::Paste { force }).await?;
                 let _ = tx.send(AppEvent::Snapshot {
                     pane_id: dst,
                     nav_seq: 0,
+                    yank_seq: 0,
                     history: HistoryOp::None,
                     result: Box::new(Ok(dst_snap)),
                 });
@@ -473,6 +515,7 @@ impl GlazaApp {
                 let _ = tx.send(AppEvent::Snapshot {
                     pane_id: src,
                     nav_seq: 0,
+                    yank_seq: 0,
                     history: HistoryOp::None,
                     result: Box::new(Ok(src_snap)),
                 });
@@ -526,6 +569,7 @@ impl GlazaApp {
                     let _ = tx.send(AppEvent::Snapshot {
                         pane_id: active_id,
                         nav_seq: 0,
+                        yank_seq: 0,
                         history: HistoryOp::None,
                         result: Box::new(Ok(snap)),
                     });
@@ -539,6 +583,7 @@ impl GlazaApp {
                             let _ = tx.send(AppEvent::Snapshot {
                                 pane_id: other_id,
                                 nav_seq: 0,
+                                yank_seq: 0,
                                 history: HistoryOp::None,
                                 result: Box::new(Ok(other_snap)),
                             });
@@ -811,6 +856,9 @@ impl GlazaApp {
     ) {
         *ql = QuickLookState::new_loading(entry);
 
+        let max_mb = self.glaza_config.ui.effective_quicklook_max_mb();
+        let limits = PreviewLimits::for_quicklook(max_mb);
+
         let show_hidden = self
             .workspace
             .active_pane()
@@ -818,12 +866,22 @@ impl GlazaApp {
             .as_ref()
             .is_some_and(|s| s.pref.show_hidden);
 
+        let cache_usable = |data: &PreviewData| match data {
+            // Do not reuse a Binary fallback from the 24 MB side pane when Quick Look allows larger files.
+            PreviewData::Binary { total_bytes, .. } => *total_bytes > limits.max_image_bytes,
+            PreviewData::Image { total_bytes, .. } => *total_bytes <= limits.max_image_bytes,
+            _ => true,
+        };
+
         let cached_hit = self
             .preview
             .cache
             .iter()
             .find(|c| {
-                c.path == entry.path && c.mtime == entry.mtime && c.show_hidden == show_hidden
+                c.path == entry.path
+                    && c.mtime == entry.mtime
+                    && c.show_hidden == show_hidden
+                    && cache_usable(&c.data)
             })
             .map(|c| (c.data.clone(), c.texture.clone()));
 
@@ -834,6 +892,7 @@ impl GlazaApp {
                 .hovered_entry()
                 .is_some_and(|h| h.path == entry.path)
             && let PreviewState::Loaded { data, texture, .. } = &self.preview.state
+            && cache_usable(data)
         {
             Some((data.clone(), texture.clone()))
         } else {
@@ -850,7 +909,7 @@ impl GlazaApp {
         let tx = self.tx.clone();
         let ctx_clone = ctx.clone();
         self.runtime.spawn(async move {
-            let res = read_preview(&path, show_hidden, 0, None)
+            let res = read_preview_with_limits(&path, show_hidden, 0, None, limits)
                 .await
                 .map_err(|e| format!("{e:#}"));
             let _ = tx.send(AppEvent::QuickLookLoaded {

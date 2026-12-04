@@ -12,8 +12,39 @@ pub const MAX_PREVIEW_IMAGE_DIM: u32 = 1280;
 pub const MAX_CHECKSUM_BYTES: u64 = 32 * 1024 * 1024;
 /// Maximum number of entries returned in a directory preview.
 pub const MAX_DIR_ITEMS: usize = 300;
-/// Maximum number of results returned by file and content searches.
+/// Maximum search results returned by file and content searches.
 pub const MAX_SEARCH_RESULTS: usize = 200;
+
+/// Configurable size and line limits for preview / Quick Look loading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewLimits {
+    pub max_image_bytes: u64,
+    pub max_text_bytes: usize,
+    pub max_text_lines: usize,
+}
+
+impl Default for PreviewLimits {
+    fn default() -> Self {
+        Self {
+            max_image_bytes: MAX_IMAGE_BYTES,
+            max_text_bytes: MAX_TEXT_BYTES,
+            max_text_lines: MAX_TEXT_LINES,
+        }
+    }
+}
+
+impl PreviewLimits {
+    /// Builds limits for Glaza Quick Look with the configured `max_file_mb` ceiling.
+    pub fn for_quicklook(max_file_mb: u64) -> Self {
+        let clamped_mb = max_file_mb.clamp(1, 1024);
+        let max_bytes = clamped_mb * 1024 * 1024;
+        Self {
+            max_image_bytes: max_bytes,
+            max_text_bytes: (max_bytes as usize).clamp(MAX_TEXT_BYTES, 2 * 1024 * 1024),
+            max_text_lines: MAX_TEXT_LINES.max(8000),
+        }
+    }
+}
 
 /// Single entry within a directory preview listing.
 #[derive(Debug, Clone)]

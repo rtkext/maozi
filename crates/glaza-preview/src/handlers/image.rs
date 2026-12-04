@@ -13,8 +13,19 @@ pub fn read_image_preview(
     seq: u64,
     latest_seq: Option<&AtomicU64>,
 ) -> Option<PreviewData> {
+    read_image_preview_with_limit(path, total_bytes, seq, latest_seq, MAX_IMAGE_BYTES)
+}
+
+/// Decodes and optionally downscales an image file up to `max_bytes`.
+pub fn read_image_preview_with_limit(
+    path: &Path,
+    total_bytes: u64,
+    seq: u64,
+    latest_seq: Option<&AtomicU64>,
+    max_bytes: u64,
+) -> Option<PreviewData> {
     let mime = image_mime(path)?;
-    if total_bytes > MAX_IMAGE_BYTES {
+    if total_bytes > max_bytes {
         return None;
     }
     if is_cancelled(seq, latest_seq) {
