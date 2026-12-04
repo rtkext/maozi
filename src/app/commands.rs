@@ -288,7 +288,7 @@ impl GlazaApp {
                 }
             }
             ActionId::HistoryBack => {
-                if let Some(target) = self.workspace.panes[pane_id].history_back.pop() {
+                if let Some(target) = self.workspace.panes[pane_id].history_back.pop_back() {
                     if let Some(cur) = self.workspace.panes[pane_id]
                         .snapshot
                         .as_ref()
@@ -306,7 +306,7 @@ impl GlazaApp {
                         .as_ref()
                         .map(|s| s.cwd.clone())
                     {
-                        self.workspace.panes[pane_id].history_back.push(cur);
+                        self.workspace.panes[pane_id].history_back.push_back(cur);
                     }
                     self.browse_pane(pane_id, Some(target), HistoryOp::None, ctx);
                 }

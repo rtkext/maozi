@@ -564,7 +564,9 @@ fn handle_list_interaction(
         }
         ListInteraction::Context { orig_idx, entry } => {
             app.move_cursor_to(pane_id, orig_idx, ctx);
-            let pos = ctx.input(|i| i.pointer.latest_pos().unwrap_or(Pos2::new(100.0, 100.0)));
+            let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else {
+                return;
+            };
             app.context_target = Some(ContextTarget {
                 pane_id,
                 entry: Some(entry),

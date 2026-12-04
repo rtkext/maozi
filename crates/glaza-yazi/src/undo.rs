@@ -1,6 +1,6 @@
 use glaza_platform::fs_meta::{file_identity, trash_directory};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -39,7 +39,7 @@ pub(crate) enum UndoEntry {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct UndoStack(Arc<Mutex<Vec<UndoEntry>>>);
+pub(crate) struct UndoStack(Arc<Mutex<VecDeque<UndoEntry>>>);
 
 impl UndoStack {
     pub(crate) fn new() -> Self {
@@ -52,15 +52,15 @@ impl UndoStack {
 
     pub(crate) fn push(&self, entry: UndoEntry) {
         if let Ok(mut stack) = self.0.lock() {
-            stack.push(entry);
+            stack.push_back(entry);
             if stack.len() > MAX_UNDO_ENTRIES {
-                stack.remove(0);
+                stack.pop_front();
             }
         }
     }
 
     pub(crate) fn pop(&self) -> Option<UndoEntry> {
-        self.0.lock().ok().and_then(|mut s| s.pop())
+        self.0.lock().ok().and_then(|mut s| s.pop_back())
     }
 }
 

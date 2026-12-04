@@ -13,8 +13,32 @@ use tempfile::TempDir;
 
 const BRIDGE_PLUGIN_LUA: &str = include_str!("bridge.lua");
 
-/// Required Yazi / `ya` binary version.
+/// Minimum supported Yazi / `ya` binary version.
 pub const VERSION: &str = "26.9.1";
+
+fn parse_version_tuple(raw: &str) -> Option<(u64, u64, u64)> {
+    let clean = raw
+        .trim()
+        .strip_prefix('v')
+        .unwrap_or_else(|| raw.trim())
+        .split(['-', '+'])
+        .next()?;
+    let mut parts = clean.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+fn is_supported_yazi_version(found: &str) -> bool {
+    match (parse_version_tuple(found), parse_version_tuple(VERSION)) {
+        (Some(cur), Some(min)) => cur >= min,
+        _ => false,
+    }
+}
 
 /// Manages a headless Yazi child process and its isolated PTY/runtime directory.
 pub struct Session {
@@ -316,14 +340,14 @@ fn find_binaries() -> Result<(PathBuf, PathBuf)> {
                                 line.trim()
                                     .strip_prefix("Version:")
                                     .and_then(|s| s.split_whitespace().next())
-                                    == Some(VERSION)
+                                    .is_some_and(is_supported_yazi_version)
                             })
                     })
         }) {
             return Ok((yazi, ya));
         }
     }
-    bail!("Install yazi and ya {VERSION} in the same directory on PATH.")
+    bail!("Install yazi and ya >= {VERSION} in the same directory on PATH.")
 }
 
 #[cfg(test)]
@@ -744,5 +768,16 @@ end
             let moved = dest.join(format!("item_{}.txt", i + 1));
             assert!(moved.is_file(), "dest {} must exist", moved.display());
         }
+    }
+
+    #[test]
+    fn yazi_version_check_accepts_minimum_and_newer_releases() {
+        assert!(super::is_supported_yazi_version("26.9.1"));
+        assert!(super::is_supported_yazi_version("26.10.0"));
+        assert!(super::is_supported_yazi_version("v27.0.0"));
+        assert!(super::is_supported_yazi_version("26.9.2-nightly"));
+        assert!(!super::is_supported_yazi_version("26.9.0"));
+        assert!(!super::is_supported_yazi_version("25.5.31"));
+        assert!(!super::is_supported_yazi_version("unknown"));
     }
 }

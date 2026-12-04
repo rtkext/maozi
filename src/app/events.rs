@@ -47,38 +47,9 @@ impl GlazaApp {
                             if matches!(data, PreviewData::Cancelled) {
                                 continue;
                             }
-                            let mut approx_bytes = 4096usize;
-                            let texture = match &mut data {
-                                PreviewData::Image {
-                                    tex_width,
-                                    tex_height,
-                                    rgba,
-                                    ..
-                                } => {
-                                    let img = ColorImage::from_rgba_unmultiplied(
-                                        [*tex_width, *tex_height],
-                                        rgba,
-                                    );
-                                    approx_bytes = (*tex_width) * (*tex_height) * 4;
-                                    // Free CPU pixel buffer once uploaded to GPU texture.
-                                    *rgba = Vec::new();
-                                    rgba.shrink_to_fit();
-                                    Some(ctx.load_texture(
-                                        format!("preview:{path}:{seq}"),
-                                        img,
-                                        TextureOptions::LINEAR,
-                                    ))
-                                }
-                                PreviewData::Text { content, .. } => {
-                                    approx_bytes = content.len();
-                                    None
-                                }
-                                PreviewData::Plugin { lines, .. } => {
-                                    approx_bytes = lines.iter().map(|l| l.len() + 1).sum();
-                                    None
-                                }
-                                _ => None,
-                            };
+                            let texture_id = format!("preview:{path}:{seq}");
+                            let (texture, approx_bytes) =
+                                upload_image_texture(ctx, &mut data, &texture_id);
                             let lines_cache = Arc::new(match &data {
                                 PreviewData::Text { content, .. } => {
                                     let mut lines: Vec<String> =
@@ -196,14 +167,7 @@ impl GlazaApp {
                         ..
                     }) = &mut self.modal
                     {
-                        *loading = false;
-                        match result {
-                            Ok(list) => {
-                                *entries = list;
-                                *error = None;
-                            }
-                            Err(err) => *error = Some(err),
-                        }
+                        apply_list_modal_result(entries, loading, error, result);
                     }
                 }
                 AppEvent::FzfLoaded { result } => {
@@ -214,14 +178,7 @@ impl GlazaApp {
                         ..
                     }) = &mut self.modal
                     {
-                        *loading = false;
-                        match result {
-                            Ok(list) => {
-                                *entries = list;
-                                *error = None;
-                            }
-                            Err(err) => *error = Some(err),
-                        }
+                        apply_list_modal_result(entries, loading, error, result);
                     }
                 }
                 AppEvent::SpotPluginLoaded {
@@ -256,27 +213,9 @@ impl GlazaApp {
                     {
                         match *result {
                             Ok(mut data) => {
-                                let texture = match &mut data {
-                                    PreviewData::Image {
-                                        tex_width,
-                                        tex_height,
-                                        rgba,
-                                        ..
-                                    } if !rgba.is_empty() => {
-                                        let img = ColorImage::from_rgba_unmultiplied(
-                                            [*tex_width, *tex_height],
-                                            rgba,
-                                        );
-                                        *rgba = Vec::new();
-                                        rgba.shrink_to_fit();
-                                        Some(ctx.load_texture(
-                                            format!("ql:{path}"),
-                                            img,
-                                            TextureOptions::LINEAR,
-                                        ))
-                                    }
-                                    _ => None,
-                                };
+                                let texture_id = format!("ql:{path}");
+                                let (texture, _) =
+                                    upload_image_texture(ctx, &mut data, &texture_id);
                                 ql.apply_preview(Arc::new(data), texture, fallback_bytes);
                             }
                             Err(err) => {
@@ -332,9 +271,9 @@ impl GlazaApp {
             && prev != snap.cwd
         {
             if history == HistoryOp::Push {
-                pane.history_back.push(prev);
+                pane.history_back.push_back(prev);
                 if pane.history_back.len() > 80 {
-                    pane.history_back.remove(0);
+                    pane.history_back.pop_front();
                 }
                 pane.history_forward.clear();
             }
@@ -397,5 +336,49 @@ impl GlazaApp {
         if pane_id == active_pane {
             self.schedule_shared_preview(0, ctx);
         }
+    }
+}
+
+fn upload_image_texture(
+    ctx: &egui::Context,
+    data: &mut PreviewData,
+    texture_id: &str,
+) -> (Option<egui::TextureHandle>, usize) {
+    match data {
+        PreviewData::Image {
+            tex_width,
+            tex_height,
+            rgba,
+            ..
+        } if !rgba.is_empty() => {
+            let img = ColorImage::from_rgba_unmultiplied([*tex_width, *tex_height], rgba);
+            let approx_bytes = (*tex_width) * (*tex_height) * 4;
+            // Free CPU pixel buffer once uploaded to GPU texture.
+            *rgba = Vec::new();
+            rgba.shrink_to_fit();
+            (
+                Some(ctx.load_texture(texture_id, img, TextureOptions::LINEAR)),
+                approx_bytes,
+            )
+        }
+        PreviewData::Text { content, .. } => (None, content.len()),
+        PreviewData::Plugin { lines, .. } => (None, lines.iter().map(|l| l.len() + 1).sum()),
+        _ => (None, 4096),
+    }
+}
+
+fn apply_list_modal_result<T>(
+    entries: &mut Vec<T>,
+    loading: &mut bool,
+    error: &mut Option<String>,
+    result: Result<Vec<T>, String>,
+) {
+    *loading = false;
+    match result {
+        Ok(list) => {
+            *entries = list;
+            *error = None;
+        }
+        Err(err) => *error = Some(err),
     }
 }

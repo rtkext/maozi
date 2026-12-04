@@ -1,7 +1,10 @@
 use glaza_yazi::{Entry, Snapshot};
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +29,7 @@ pub(crate) struct PaneState {
     pub latest_nav_seq: Arc<AtomicU64>,
     pub yank_seq: u64,
     pub pending_cwd: Option<String>,
-    pub history_back: Vec<String>,
+    pub history_back: VecDeque<String>,
     pub history_forward: Vec<String>,
     pub anchor_index: Option<usize>,
     pub visual_anchor: Option<usize>,
@@ -46,7 +49,7 @@ impl PaneState {
             latest_nav_seq: Arc::new(AtomicU64::new(0)),
             yank_seq: 0,
             pending_cwd: None,
-            history_back: Vec::new(),
+            history_back: VecDeque::new(),
             history_forward: Vec::new(),
             anchor_index: None,
             visual_anchor: None,

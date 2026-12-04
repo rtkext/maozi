@@ -82,7 +82,7 @@ impl GlazaApp {
             runtime.clone(),
             cwd_file,
             yazi_base_config,
-            glaza_config.clone(),
+            glaza_config,
         );
         let ctx_clone = cc.egui_ctx.clone();
         let tx_start = app.tx.clone();
