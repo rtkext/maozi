@@ -37,6 +37,7 @@ pub(crate) struct CachedPreview {
 pub(crate) struct PreviewController {
     pub word_wrap: bool,
     pub show_preview: bool,
+    pub show_metadata: bool,
     pub state: PreviewState,
     pub seq: u64,
     pub latest_seq: Arc<AtomicU64>,
@@ -50,6 +51,7 @@ impl Default for PreviewController {
         Self {
             word_wrap: false,
             show_preview: true,
+            show_metadata: true,
             state: PreviewState::Idle,
             seq: 0,
             latest_seq: Arc::new(AtomicU64::new(0)),

@@ -122,6 +122,9 @@ impl GlazaApp {
         if let Some(show) = glaza_config.ui.show_preview {
             preview.show_preview = show;
         }
+        if let Some(show_meta) = glaza_config.ui.show_metadata {
+            preview.show_metadata = show_meta;
+        }
 
         Self {
             runtime,
@@ -227,6 +230,9 @@ impl GlazaApp {
         self.reload_theme(ctx);
         if let Some(show) = self.glaza_config.ui.show_preview {
             self.preview.show_preview = show;
+        }
+        if let Some(show_meta) = self.glaza_config.ui.show_metadata {
+            self.preview.show_metadata = show_meta;
         }
         let (stage_ratio, parent_ratio) = compute_workspace_ratios(self.yazi_config.mgr.ratio);
         self.workspace.stage_ratio = stage_ratio;

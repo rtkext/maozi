@@ -290,6 +290,20 @@ pub(super) fn draw_general_tab(
         mc.app.glaza_config.save_config_toml();
     }
 
+    let show_meta_default = mc.app.glaza_config.ui.show_metadata.unwrap_or(mc.app.preview.show_metadata);
+    if let Some(next) = tui_bool_row(
+        ui,
+        "ui.show_metadata",
+        "Show bottom metadata block in preview",
+        show_meta_default,
+        mc.app.glaza_config.ui.show_metadata.is_some(),
+        t,
+    ) {
+        mc.app.glaza_config.ui.show_metadata = Some(next);
+        mc.app.preview.show_metadata = next;
+        mc.app.glaza_config.save_config_toml();
+    }
+
     let ql_max_mb = mc.app.glaza_config.ui.effective_quicklook_max_mb();
     ui.horizontal(|ui| {
         tui_key_label(
@@ -421,6 +435,7 @@ pub(super) fn draw_general_tab(
         let has_overlay = !mc.app.glaza_config.mgr.is_empty()
             || !mc.app.glaza_config.preview.is_empty()
             || mc.app.glaza_config.ui.show_preview.is_some()
+            || mc.app.glaza_config.ui.show_metadata.is_some()
             || mc.app.glaza_config.ui.quicklook_max_mb.is_some()
             || mc.app.glaza_config.ui.terminal_app.is_some();
         if ui
@@ -437,6 +452,7 @@ pub(super) fn draw_general_tab(
             mc.app.glaza_config.mgr = Default::default();
             mc.app.glaza_config.preview = Default::default();
             mc.app.glaza_config.ui.show_preview = None;
+            mc.app.glaza_config.ui.show_metadata = None;
             mc.app.glaza_config.ui.quicklook_max_mb = None;
             mc.app.glaza_config.ui.terminal_app = None;
             mc.app.apply_mgr_overlay_live(mc.ctx);

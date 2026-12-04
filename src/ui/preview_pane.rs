@@ -39,10 +39,22 @@ pub(crate) fn draw_shared_preview(
     draw_preview_header(app, &mut child_ui, hdr_rect, &entry, &t, ctx);
 
     let total_body = Rect::from_min_max(Pos2::new(rect.left(), hdr_rect.bottom()), rect.max);
-    let meta_h = (total_body.height() * 0.32)
-        .clamp(155.0, 215.0)
+    let collapsed_meta_h = 24.0;
+    let expanded_meta_h = (total_body.height() * 0.34)
+        .clamp(160.0, 260.0)
         .min((total_body.height() - 80.0).max(0.0));
-    let (body_rect, meta_rect_opt) = if meta_h >= 120.0 {
+    let meta_h = if !app.preview.show_metadata {
+        if total_body.height() >= 110.0 {
+            collapsed_meta_h
+        } else {
+            0.0
+        }
+    } else if expanded_meta_h >= 120.0 {
+        expanded_meta_h
+    } else {
+        0.0
+    };
+    let (body_rect, meta_rect_opt) = if meta_h > 0.0 {
         let content_b = Rect::from_min_max(
             total_body.min,
             Pos2::new(total_body.right(), total_body.bottom() - meta_h),
@@ -95,6 +107,7 @@ fn draw_preview_header(
     let mut open_err: Option<String> = None;
     let mut finder_err: Option<String> = None;
     let mut trigger_ql = false;
+    let mut toggle_meta = false;
 
     hdr_ui.horizontal(|ui| {
         ui.add_space(8.0);
@@ -186,6 +199,21 @@ fn draw_preview_header(
             {
                 trigger_ql = true;
             }
+            let meta_btn = egui::Button::new(
+                RichText::new("Meta").size(11.0).color(if app.preview.show_metadata {
+                    t.accent
+                } else {
+                    t.text_muted
+                }),
+            )
+            .small();
+            if ui
+                .add(meta_btn)
+                .on_hover_text("Toggle metadata section")
+                .clicked()
+            {
+                toggle_meta = true;
+            }
             if let PreviewState::Loaded { data, .. } = &app.preview.state {
                 match data.as_ref() {
                     PreviewData::Text { content, .. } => {
@@ -228,6 +256,11 @@ fn draw_preview_header(
     }
     if toggle_wrap {
         app.preview.word_wrap = !app.preview.word_wrap;
+    }
+    if toggle_meta {
+        app.preview.show_metadata = !app.preview.show_metadata;
+        app.glaza_config.ui.show_metadata = Some(app.preview.show_metadata);
+        app.glaza_config.save_config_toml();
     }
 }
 
@@ -598,21 +631,48 @@ pub(crate) fn draw_metadata_section(
     let mut ui = parent_ui.new_child(egui::UiBuilder::new().max_rect(rect));
     ui.set_clip_rect(rect);
     ui.painter().rect_filled(rect, 0.0, t.bg);
+    ui.painter().line_segment(
+        [
+            Pos2::new(rect.left(), rect.top()),
+            Pos2::new(rect.right(), rect.top()),
+        ],
+        Stroke::new(1.0, t.border),
+    );
 
+    let expanded = app.preview.show_metadata;
     let pad = 12.0;
-    let inner = rect.shrink2(Vec2::new(pad, 6.0));
+    let inner = rect.shrink2(Vec2::new(pad, if expanded { 6.0 } else { 3.0 }));
     let mut inner_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    let mut toggle_clicked = false;
 
-    // Header: "FILE  ─────────────────────────────"
     inner_ui.horizontal(|ui| {
-        let heading = if entry.dir { "FOLDER" } else { "FILE" };
-        ui.label(
-            RichText::new(heading)
-                .monospace()
-                .size(10.5)
-                .strong()
-                .color(t.text_muted),
-        );
+        let heading = if !expanded {
+            "▶ METADATA"
+        } else if entry.dir {
+            "▼ FOLDER"
+        } else {
+            "▼ FILE"
+        };
+        if ui
+            .add(
+                egui::Button::new(
+                    RichText::new(heading)
+                        .monospace()
+                        .size(10.5)
+                        .strong()
+                        .color(t.text_muted),
+                )
+                .frame(false),
+            )
+            .on_hover_text(if expanded {
+                "Collapse metadata"
+            } else {
+                "Expand metadata"
+            })
+            .clicked()
+        {
+            toggle_clicked = true;
+        }
         let avail = ui.available_rect_before_wrap();
         if avail.width() > 8.0 {
             let y = avail.center().y;
@@ -622,9 +682,20 @@ pub(crate) fn draw_metadata_section(
             );
         }
     });
+
+    if toggle_clicked {
+        app.preview.show_metadata = !app.preview.show_metadata;
+        app.glaza_config.ui.show_metadata = Some(app.preview.show_metadata);
+        app.glaza_config.save_config_toml();
+        return;
+    }
+    if !expanded {
+        return;
+    }
+
     inner_ui.add_space(4.0);
 
-    let label_w = (inner.width() * 0.42).clamp(110.0, 260.0);
+    let label_w = (inner.width() * 0.36).clamp(115.0, 210.0);
     let fallback_kind = if entry.dir {
         "Folder".to_owned()
     } else {
@@ -678,28 +749,36 @@ pub(crate) fn draw_metadata_section(
                     if let Some(m) = meta
                         && let Some(app_name) = &m.opens_with
                     {
-                        ui.add_sized(
-                            [label_w, 16.0],
-                            egui::Label::new(
-                                RichText::new("OPENS WITH")
-                                    .monospace()
-                                    .size(11.0)
-                                    .color(t.text_muted),
-                            ),
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(label_w, 16.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new("OPENS WITH")
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(t.text_muted),
+                                    )
+                                    .truncate(),
+                                );
+                            },
                         );
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(format!("{app_name}  >"))
-                                        .size(12.0)
-                                        .color(t.text),
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(format!("{app_name}  >"))
+                                            .size(12.0)
+                                            .color(t.text),
+                                    )
+                                    .frame(false),
                                 )
-                                .frame(false),
-                            )
-                            .clicked()
-                        {
-                            open_from_meta = true;
-                        }
+                                .clicked()
+                            {
+                                open_from_meta = true;
+                            }
+                        });
                         ui.end_row();
                     }
                     if let Some(m) = meta

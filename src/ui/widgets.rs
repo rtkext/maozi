@@ -71,13 +71,27 @@ pub(crate) fn paint_gear_icon(
 }
 
 pub(crate) fn meta_row(ui: &mut Ui, label_w: f32, label: &str, value: &str, t: &UiTheme) {
-    ui.add_sized(
-        [label_w, 16.0],
-        egui::Label::new(RichText::new(label).monospace().size(11.0).color(t.text_muted)),
+    ui.allocate_ui_with_layout(
+        Vec2::new(label_w, 16.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(label)
+                        .monospace()
+                        .size(11.0)
+                        .color(t.text_muted),
+                )
+                .truncate(),
+            );
+        },
     );
-    ui.add(
-        egui::Label::new(RichText::new(value).monospace().size(11.5).color(t.text_dim)).truncate(),
-    );
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.add(
+            egui::Label::new(RichText::new(value).monospace().size(11.5).color(t.text_dim))
+                .truncate(),
+        );
+    });
     ui.end_row();
 }
 

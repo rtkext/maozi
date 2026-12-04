@@ -237,6 +237,8 @@ pub struct GlazaUiConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_preview: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_metadata: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quicklook_max_mb: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_app: Option<String>,
@@ -251,6 +253,7 @@ impl GlazaUiConfig {
             && self.body_size.is_none()
             && self.row_height.is_none()
             && self.show_preview.is_none()
+            && self.show_metadata.is_none()
             && self.quicklook_max_mb.is_none()
             && self.terminal_app.is_none()
     }
