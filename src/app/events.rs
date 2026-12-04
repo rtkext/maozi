@@ -344,23 +344,15 @@ fn upload_image_texture(
     data: &mut PreviewData,
     texture_id: &str,
 ) -> (Option<egui::TextureHandle>, usize) {
+    if let Some((tex_width, tex_height, rgba)) = data.take_raster_rgba() {
+        let img = ColorImage::from_rgba_unmultiplied([tex_width, tex_height], &rgba);
+        let approx_bytes = tex_width * tex_height * 4;
+        return (
+            Some(ctx.load_texture(texture_id, img, TextureOptions::LINEAR)),
+            approx_bytes,
+        );
+    }
     match data {
-        PreviewData::Image {
-            tex_width,
-            tex_height,
-            rgba,
-            ..
-        } if !rgba.is_empty() => {
-            let img = ColorImage::from_rgba_unmultiplied([*tex_width, *tex_height], rgba);
-            let approx_bytes = (*tex_width) * (*tex_height) * 4;
-            // Free CPU pixel buffer once uploaded to GPU texture.
-            *rgba = Vec::new();
-            rgba.shrink_to_fit();
-            (
-                Some(ctx.load_texture(texture_id, img, TextureOptions::LINEAR)),
-                approx_bytes,
-            )
-        }
         PreviewData::Text { content, .. } => (None, content.len()),
         PreviewData::Plugin { lines, .. } => (None, lines.iter().map(|l| l.len() + 1).sum()),
         _ => (None, 4096),

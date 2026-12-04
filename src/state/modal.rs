@@ -135,6 +135,7 @@ impl QuickLookState {
         self.total_bytes = match data.as_ref() {
             PreviewData::Text { total_bytes, .. }
             | PreviewData::Image { total_bytes, .. }
+            | PreviewData::Video { total_bytes, .. }
             | PreviewData::Archive { total_bytes, .. }
             | PreviewData::Binary { total_bytes, .. }
             | PreviewData::Plugin { total_bytes, .. } => *total_bytes,

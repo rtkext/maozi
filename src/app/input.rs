@@ -2,7 +2,6 @@ use super::GlazaApp;
 use crate::state::{HistoryOp, ModalState, SettingsTab, SplitMode};
 use eframe::egui::{self, Key, Modifiers};
 use glaza_keymap::ActionId;
-use glaza_preview::PreviewData;
 use glaza_yazi::Action;
 
 impl GlazaApp {
@@ -81,7 +80,7 @@ impl GlazaApp {
                     }
                     let mut stepped: isize = 0;
                     if let Some(ModalState::QuickLook(ql)) = &mut self.modal {
-                        if matches!(ql.data.as_ref(), PreviewData::Image { .. }) {
+                        if ql.data.raster_dimensions().is_some() {
                             match combo.as_str() {
                                 "+" | "=" | "Cmd+=" | "Ctrl+=" => ql.zoom.step_in(),
                                 "-" | "Cmd+-" | "Ctrl+-" => ql.zoom.step_out(),

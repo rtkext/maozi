@@ -39,8 +39,30 @@ pub(crate) fn paint_entry_icon(
         t.amber
     } else if matches!(
         ext.as_str(),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "heic" | "heif" | "hif"
-            | "avif" | "tif" | "tiff"
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "ico"
+            | "heic"
+            | "heif"
+            | "hif"
+            | "avif"
+            | "tif"
+            | "tiff"
+            | "dng"
+            | "cr2"
+            | "nef"
+            | "arw"
+            | "raf"
+            | "rw2"
+            | "orf"
+            | "pef"
+            | "srw"
+            | "svg"
+            | "svgz"
     ) {
         t.image_fg
     } else if matches!(
@@ -48,7 +70,26 @@ pub(crate) fn paint_entry_icon(
         "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "dmg" | "iso" | "img"
     ) {
         t.red
-    } else if matches!(ext.as_str(), "mp4" | "mov" | "mkv" | "mp3" | "wav" | "flac") {
+    } else if matches!(
+        ext.as_str(),
+        "mp4"
+            | "m4v"
+            | "mov"
+            | "mkv"
+            | "webm"
+            | "avi"
+            | "flv"
+            | "wmv"
+            | "mts"
+            | "m2ts"
+            | "3gp"
+            | "ogv"
+            | "mpg"
+            | "mpeg"
+            | "mp3"
+            | "wav"
+            | "flac"
+    ) {
         t.purple
     } else {
         color

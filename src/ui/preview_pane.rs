@@ -138,6 +138,19 @@ fn draw_preview_header(
                 } => {
                     format!("{orig_width}×{orig_height} · {}", format_size(*total_bytes))
                 }
+                PreviewData::Video {
+                    orig_width,
+                    orig_height,
+                    duration_text,
+                    total_bytes,
+                    ..
+                } => {
+                    if let Some(dur) = duration_text {
+                        format!("{orig_width}×{orig_height} · {dur} · {}", format_size(*total_bytes))
+                    } else {
+                        format!("{orig_width}×{orig_height} · {}", format_size(*total_bytes))
+                    }
+                }
                 PreviewData::Archive {
                     format,
                     total_bytes,
@@ -452,28 +465,40 @@ fn draw_preview_body(
                     orig_height,
                     ..
                 } => {
-                    if let Some(tex) = texture {
-                        body_ui.vertical_centered(|ui| {
-                            ui.add_space(12.0);
-                            let avail = ui.available_size() - Vec2::new(20.0, 44.0);
-                            let max_side = avail.max(Vec2::splat(64.0));
-                            let img = egui::Image::new(&*tex)
-                                .max_size(max_side)
-                                .maintain_aspect_ratio(true)
-                                .corner_radius(6.0);
-                            ui.add(img);
-                            ui.add_space(6.0);
-                            ui.label(
-                                RichText::new(format!(
-                                    "{orig_width} × {orig_height} px · {mime} · {}",
-                                    format_size(*total_bytes)
-                                ))
-                                .monospace()
-                                .size(11.5)
-                                .color(t.text_dim),
-                            );
-                        });
+                    draw_raster_preview(
+                        body_ui,
+                        texture.as_ref(),
+                        &format!(
+                            "{orig_width} × {orig_height} px · {mime} · {}",
+                            format_size(*total_bytes)
+                        ),
+                        t,
+                    );
+                }
+                PreviewData::Video {
+                    mime,
+                    codec,
+                    duration_text,
+                    total_bytes,
+                    orig_width,
+                    orig_height,
+                    ..
+                } => {
+                    let mut parts = vec![format!("{orig_width} × {orig_height} px")];
+                    if let Some(dur) = duration_text {
+                        parts.push(dur.clone());
                     }
+                    if let Some(c) = codec {
+                        parts.push(c.to_uppercase());
+                    }
+                    parts.push(mime.clone());
+                    parts.push(format_size(*total_bytes));
+                    draw_raster_preview(
+                        body_ui,
+                        texture.as_ref(),
+                        &format!("First frame · {}", parts.join(" · ")),
+                        t,
+                    );
                 }
                 PreviewData::Archive {
                     format,
@@ -650,6 +675,8 @@ pub(crate) fn draw_metadata_section(
             "▶ METADATA"
         } else if meta.is_some_and(|m| !m.image_rows.is_empty()) {
             "▼ IMAGE & FILE"
+        } else if meta.is_some_and(|m| !m.video_rows.is_empty()) {
+            "▼ VIDEO & FILE"
         } else if meta.is_some_and(|m| !m.disk_image_rows.is_empty()) {
             "▼ DISK IMAGE & FILE"
         } else if entry.dir {
@@ -750,6 +777,14 @@ pub(crate) fn draw_metadata_section(
                 );
                 draw_meta_kv_subsection(
                     ui,
+                    "preview_meta_video_grid",
+                    "VIDEO",
+                    label_w,
+                    &m.video_rows,
+                    &t,
+                );
+                draw_meta_kv_subsection(
+                    ui,
                     "preview_meta_disk_grid",
                     "DISK IMAGE",
                     label_w,
@@ -757,7 +792,11 @@ pub(crate) fn draw_metadata_section(
                     &t,
                 );
             }
-            if meta.is_some_and(|m| !m.image_rows.is_empty() || !m.disk_image_rows.is_empty()) {
+            if meta.is_some_and(|m| {
+                !m.image_rows.is_empty()
+                    || !m.video_rows.is_empty()
+                    || !m.disk_image_rows.is_empty()
+            }) {
                 draw_meta_subsection_divider(ui, if entry.dir { "FOLDER" } else { "FILE" }, &t);
                 ui.add_space(2.0);
             }
@@ -817,6 +856,28 @@ pub(crate) fn draw_metadata_section(
 
     if open_from_meta {
         app.open_with_modal(entry);
+    }
+}
+
+fn draw_raster_preview(
+    body_ui: &mut Ui,
+    texture: Option<&eframe::egui::TextureHandle>,
+    caption: &str,
+    t: &UiTheme,
+) {
+    if let Some(tex) = texture {
+        body_ui.vertical_centered(|ui| {
+            ui.add_space(12.0);
+            let avail = ui.available_size() - Vec2::new(20.0, 44.0);
+            let max_side = avail.max(Vec2::splat(64.0));
+            let img = egui::Image::new(tex)
+                .max_size(max_side)
+                .maintain_aspect_ratio(true)
+                .corner_radius(6.0);
+            ui.add(img);
+            ui.add_space(6.0);
+            ui.label(RichText::new(caption).monospace().size(11.5).color(t.text_dim));
+        });
     }
 }
 
@@ -919,6 +980,7 @@ mod tests {
                 ("DIMENSIONS".to_owned(), "4284×5712".to_owned()),
                 ("ASPECT RATIO".to_owned(), "3:4".to_owned()),
             ],
+            video_rows: Vec::new(),
             disk_image_rows: vec![("FORMAT".to_owned(), "UDZO".to_owned())],
         };
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 240.0));

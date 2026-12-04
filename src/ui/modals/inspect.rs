@@ -186,7 +186,7 @@ pub(super) fn draw_quick_look(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &mut Quick
         Stroke::new(1.0, t.border),
     );
 
-    let is_image = matches!(ql.data.as_ref(), PreviewData::Image { .. });
+    let is_image = ql.data.raster_dimensions().is_some();
     Frame::new()
         .fill(t.bg)
         .inner_margin(if is_image {
@@ -211,14 +211,7 @@ pub(super) fn draw_quick_look(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &mut Quick
                 draw_quick_look_text_editor(ui, ql, &t);
                 return;
             }
-            if let PreviewData::Image {
-                orig_width,
-                orig_height,
-                ..
-            } = ql.data.as_ref()
-            {
-                let orig_w = *orig_width;
-                let orig_h = *orig_height;
+            if let Some((orig_w, orig_h)) = ql.data.raster_dimensions() {
                 draw_quick_look_image(ui, ql, orig_w, orig_h, &t);
                 return;
             }
@@ -304,12 +297,29 @@ fn draw_quick_look_header(
                         }
                     }
 
-                    if let PreviewData::Image {
-                        orig_width,
-                        orig_height,
-                        ..
-                    } = ql.data.as_ref()
-                    {
+                    if let Some((orig_width, orig_height)) = ql.data.raster_dimensions() {
+                        if let PreviewData::Video {
+                            duration_text,
+                            codec,
+                            ..
+                        } = ql.data.as_ref()
+                        {
+                            let mut meta_parts = Vec::new();
+                            if let Some(dur) = duration_text {
+                                meta_parts.push(dur.clone());
+                            }
+                            if let Some(c) = codec {
+                                meta_parts.push(c.to_uppercase());
+                            }
+                            if !meta_parts.is_empty() {
+                                draw_pill(
+                                    ui,
+                                    &meta_parts.join(" · "),
+                                    t.elevated_bg,
+                                    t.cyan,
+                                );
+                            }
+                        }
                         let effective = if ql.zoom.fit {
                             ql.zoom.last_fit_scale
                         } else {
@@ -686,6 +696,6 @@ fn draw_quick_look_readonly(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &QuickLookSt
                     ui.label(RichText::new(line).monospace().size(12.5).color(t.text));
                 }
             }
-            PreviewData::Image { .. } | PreviewData::Cancelled => {}
+            PreviewData::Image { .. } | PreviewData::Video { .. } | PreviewData::Cancelled => {}
         });
 }
