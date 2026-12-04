@@ -5,7 +5,7 @@ mod search;
 mod settings;
 
 use crate::{app::GlazaApp, state::ModalState, ui::theme_bridge::UiTheme};
-use eframe::egui::{self, CornerRadius, Frame, Margin, Stroke, Vec2};
+use eframe::egui::{self, CornerRadius, Frame, Margin, Pos2, Stroke, Vec2};
 use glaza_yazi::Entry;
 
 /// Shared modal rendering context passed to modal section handlers.
@@ -53,9 +53,11 @@ pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
     };
 
     let mut win = egui::Window::new(title)
+        .id(egui::Id::unique(modal_window_id(&modal)))
         .collapsible(false)
+        .movable(true)
         .resizable(is_resizable(&modal))
-        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .default_pos(default_modal_pos(ctx, &modal))
         .frame(frame);
 
     if is_custom_chrome {
@@ -228,6 +230,42 @@ pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
     }
 }
 
+fn modal_window_id(modal: &ModalState) -> &'static str {
+    match modal {
+        ModalState::Create { .. } => "modal_create",
+        ModalState::Rename { .. } => "modal_rename",
+        ModalState::BulkRename { .. } => "modal_bulk_rename",
+        ModalState::DeletePermanent { .. } => "modal_delete_permanent",
+        ModalState::OverwritePaste { .. } => "modal_overwrite_paste",
+        ModalState::Find { .. } => "modal_find",
+        ModalState::OpenWith { .. } => "modal_open_with",
+        ModalState::Shell { .. } => "modal_shell",
+        ModalState::Zoxide { .. } => "modal_zoxide",
+        ModalState::Fzf { .. } => "modal_fzf",
+        ModalState::Spot(..) => "modal_spot",
+        ModalState::Tasks => "modal_tasks",
+        ModalState::Search { .. } => "modal_search",
+        ModalState::Settings { .. } => "modal_settings",
+        ModalState::QuickLook(..) => "modal_quick_look",
+    }
+}
+
+fn default_modal_pos(ctx: &egui::Context, modal: &ModalState) -> Pos2 {
+    let vp = ctx.content_rect();
+    let est = if matches!(modal, ModalState::Settings { .. } | ModalState::QuickLook(..)) {
+        Vec2::new(880.0, 600.0)
+    } else {
+        Vec2::new(
+            modal_default_width(modal),
+            if is_resizable(modal) { 420.0 } else { 180.0 },
+        )
+    };
+    Pos2::new(
+        (vp.center().x - est.x * 0.5).max(vp.left() + 16.0),
+        (vp.center().y - est.y * 0.5).max(vp.top() + 16.0),
+    )
+}
+
 fn modal_title(modal: &ModalState) -> String {
     match modal {
         ModalState::Create { .. } => "Create File or Folder".to_owned(),
@@ -289,5 +327,169 @@ fn modal_default_width(modal: &ModalState) -> f32 {
         620.0
     } else {
         460.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::draw_modals;
+    use crate::{
+        app::GlazaApp,
+        state::{CustomRuleDraft, ModalState, QuickLookState, SettingsTab},
+    };
+    use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+    use glaza_preview::PreviewData;
+    use glaza_yazi::Entry;
+    use glaza_yazi_config::{GlazaConfig, YaziConfig};
+    use std::sync::Arc;
+
+    fn test_app(ctx: &egui::Context) -> GlazaApp {
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+        GlazaApp::from_loaded(
+            ctx,
+            runtime,
+            None,
+            YaziConfig::default(),
+            GlazaConfig::default(),
+        )
+    }
+
+    fn run_frame(app: &mut GlazaApp, ctx: &egui::Context, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 900.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            draw_modals(app, ui.ctx());
+        });
+        out.textures_delta.clear();
+    }
+
+    fn window_rect(ctx: &egui::Context, id: &str) -> Rect {
+        ctx.memory(|m| {
+            m.area_rect(egui::Id::unique(id))
+                .expect("modal area rect should exist")
+        })
+    }
+
+    fn drag_header(app: &mut GlazaApp, ctx: &egui::Context, id: &str, dx: f32, dy: f32) -> (Pos2, Pos2) {
+        let initial = window_rect(ctx, id);
+        let grab = Pos2::new(initial.center().x, initial.top() + 14.0);
+        let target = Pos2::new(grab.x + dx, grab.y + dy);
+
+        run_frame(app, ctx, vec![Event::PointerMoved(grab)]);
+        run_frame(
+            app,
+            ctx,
+            vec![Event::PointerButton {
+                pos: grab,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        run_frame(app, ctx, vec![Event::PointerMoved(target)]);
+        run_frame(
+            app,
+            ctx,
+            vec![Event::PointerButton {
+                pos: target,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        run_frame(app, ctx, Vec::new());
+        let moved = window_rect(ctx, id);
+        (initial.min, moved.min)
+    }
+
+    #[test]
+    fn settings_and_quick_look_and_standard_modals_are_movable_by_dragging() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(&ctx);
+
+        // 1. Standard built-in titlebar modal (Tasks)
+        app.modal = Some(ModalState::Tasks);
+        run_frame(&mut app, &ctx, Vec::new());
+        let (t_before, t_after) = drag_header(&mut app, &ctx, "modal_tasks", 60.0, 35.0);
+        assert!(
+            (t_after.x - t_before.x - 60.0).abs() < 2.0
+                && (t_after.y - t_before.y - 35.0).abs() < 2.0,
+            "Standard modal did not move cleanly: before={t_before:?} after={t_after:?}"
+        );
+
+        // 2. Settings modal
+        app.modal = Some(ModalState::Settings {
+            tab: SettingsTab::General,
+            filter: String::new(),
+            capturing: None,
+            recorded: Vec::new(),
+            editor: None,
+            plugin_args: String::new(),
+            write_to_yazi: false,
+            custom_rule: CustomRuleDraft::default(),
+        });
+        run_frame(&mut app, &ctx, Vec::new());
+        let (s_before, s_after) = drag_header(&mut app, &ctx, "modal_settings", 90.0, 50.0);
+        assert!(
+            (s_after.x - s_before.x - 90.0).abs() < 2.0
+                && (s_after.y - s_before.y - 50.0).abs() < 2.0,
+            "Settings modal did not move cleanly: before={s_before:?} after={s_after:?}"
+        );
+
+        // 3. Quick Look modal (and switching files preserves dragged position)
+        let entry_a = Entry {
+            name: "alpha.txt".to_owned(),
+            path: "/tmp/alpha.txt".to_owned(),
+            dir: false,
+            hidden: false,
+            link: false,
+            link_to: None,
+            exec: false,
+            size: 12,
+            mtime: None,
+            btime: None,
+            perm: None,
+            owner: None,
+            badge: None,
+        };
+        let mut ql = QuickLookState::new_loading(&entry_a);
+        ql.apply_preview(
+            Arc::new(PreviewData::Text {
+                language: "text".to_owned(),
+                content: "hello".to_owned(),
+                lines: 1,
+                total_bytes: 5,
+                truncated: false,
+            }),
+            None,
+            5,
+        );
+        app.modal = Some(ModalState::QuickLook(Box::new(ql)));
+        run_frame(&mut app, &ctx, Vec::new());
+        let (q_before, q_after) = drag_header(&mut app, &ctx, "modal_quick_look", -80.0, 45.0);
+        assert!(
+            (q_after.x - q_before.x + 80.0).abs() < 2.0
+                && (q_after.y - q_before.y - 45.0).abs() < 2.0,
+            "Quick Look modal did not move cleanly: before={q_before:?} after={q_after:?}"
+        );
+
+        if let Some(ModalState::QuickLook(ql_mut)) = &mut app.modal {
+            ql_mut.name = "beta.txt".to_owned();
+            ql_mut.path = "/tmp/beta.txt".to_owned();
+        }
+        run_frame(&mut app, &ctx, Vec::new());
+        let q_nav = window_rect(&ctx, "modal_quick_look").min;
+        assert!(
+            (q_nav.x - q_after.x).abs() < 1.0 && (q_nav.y - q_after.y).abs() < 1.0,
+            "Quick Look modal snapped back after changing file: after={q_after:?} nav={q_nav:?}"
+        );
     }
 }
