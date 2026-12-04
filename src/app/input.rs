@@ -62,12 +62,22 @@ impl GlazaApp {
                         }
                         continue;
                     }
-                    if text_focused {
-                        continue;
-                    }
-                    if combo == "Shift+Space" {
+                    let has_non_shift_modifier = combo
+                        .split('+')
+                        .rev()
+                        .skip(1)
+                        .any(|m| m != "Shift");
+                    let is_toggle = self
+                        .keymap
+                        .match_step(std::slice::from_ref(&combo))
+                        .action
+                        == Some(ActionId::QuickLook);
+                    if is_toggle && (!text_focused || has_non_shift_modifier || combo == "Shift+Space") {
                         self.trigger_quick_look(ctx);
                         return;
+                    }
+                    if text_focused {
+                        continue;
                     }
                     let mut stepped: isize = 0;
                     if let Some(ModalState::QuickLook(ql)) = &mut self.modal {
@@ -80,11 +90,7 @@ impl GlazaApp {
                                 _ => {}
                             }
                         }
-                        match combo.as_str() {
-                            "Left" | "h" => stepped = -1,
-                            "Right" | "l" => stepped = 1,
-                            _ => {}
-                        }
+                        stepped = quick_look_step_for_combo(&combo);
                     }
                     if stepped != 0
                         && let Some(ModalState::QuickLook(mut ql)) = self.modal.take()
@@ -231,6 +237,15 @@ impl GlazaApp {
 }
 
 /// Extract normalized key combos `(combo, has_cmd_or_ctrl, is_tab)` from egui input events.
+/// Maps a normalized key combo to a Quick Look file step (`-1` previous, `1` next, `0` none).
+pub(crate) fn quick_look_step_for_combo(combo: &str) -> isize {
+    match combo {
+        "ArrowLeft" | "ArrowUp" | "h" | "k" => -1,
+        "ArrowRight" | "ArrowDown" | "j" | "l" => 1,
+        _ => 0,
+    }
+}
+
 pub(crate) fn extract_combos_from_events(events: &[egui::Event]) -> Vec<(String, bool, bool)> {
     let mut out = Vec::new();
     let mut skip_next_space_text = false;
@@ -383,5 +398,197 @@ fn key_letter_name(key: Key) -> Option<&'static str> {
         Key::OpenBracket => Some("["),
         Key::CloseBracket => Some("]"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        app::GlazaApp,
+        state::{ModalState, PreviewState},
+    };
+    use eframe::egui::{self, Event, Key, Modifiers, RawInput, Rect, Vec2};
+    use glaza_keymap::ActionId;
+    use glaza_preview::PreviewData;
+    use glaza_yazi::{Entry, Snapshot};
+    use glaza_yazi_config::{GlazaConfig, YaziConfig};
+    use std::{fs, path::PathBuf, sync::Arc};
+
+    struct TestDir(PathBuf);
+    impl TestDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "glaza-input-{tag}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn key_event(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    fn make_entry(dir: &std::path::Path, name: &str, content: &str) -> Entry {
+        let p = dir.join(name);
+        fs::write(&p, content).unwrap();
+        Entry {
+            name: name.to_owned(),
+            path: p.to_string_lossy().into_owned(),
+            dir: false,
+            hidden: false,
+            link: false,
+            link_to: None,
+            exec: false,
+            size: content.len() as u64,
+            mtime: None,
+            btime: None,
+            perm: None,
+            owner: None,
+            badge: None,
+        }
+    }
+
+    fn setup_app_with_files(ctx: &egui::Context) -> (TestDir, GlazaApp, Vec<Entry>) {
+        let root = TestDir::new("ql");
+        let files_dir = root.0.join("files");
+        let yazi_dir = root.0.join("yazi");
+        let glaza_dir = root.0.join("glaza");
+        fs::create_dir_all(&files_dir).unwrap();
+        fs::create_dir_all(&yazi_dir).unwrap();
+        fs::create_dir_all(&glaza_dir).unwrap();
+
+        let entries = vec![
+            make_entry(&files_dir, "alpha.txt", "alpha content"),
+            make_entry(&files_dir, "beta.txt", "beta content"),
+            make_entry(&files_dir, "gamma.txt", "gamma content"),
+        ];
+        let mut snap = Snapshot::default();
+        snap.cwd = files_dir.to_string_lossy().into_owned();
+        snap.cursor = 0;
+        snap.hovered = Some(entries[0].path.clone());
+        snap.files = entries.clone();
+
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+        let yazi_cfg = YaziConfig::load_from_dir(&yazi_dir);
+        let glaza_cfg = GlazaConfig::load_from_dir(&glaza_dir);
+        let mut app = GlazaApp::from_loaded(ctx, runtime, None, yazi_cfg, glaza_cfg);
+        app.workspace.panes[0].snapshot = Some(snap);
+        // Warm cached previews so QuickLook transitions synchronously inside tests.
+        app.preview.state = PreviewState::Loaded {
+            data: PreviewData::Text {
+                language: "text".to_owned(),
+                content: "alpha content".to_owned(),
+                lines: 1,
+                total_bytes: 13,
+                truncated: false,
+            },
+            texture: None,
+            rendered_lines: 1,
+            lines_cache: vec!["alpha content".to_owned()],
+            metadata: None,
+        };
+        (root, app, entries)
+    }
+
+    fn dispatch_key(app: &mut GlazaApp, ctx: &egui::Context, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            app.handle_keyboard(ui.ctx());
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn quick_look_hotkey_toggles_open_and_closed_and_navigates_files() {
+        let ctx = egui::Context::default();
+        let (_root, mut app, entries) = setup_app_with_files(&ctx);
+
+        // Bind custom Space hotkey to ActionId::QuickLook.
+        app.keymap.remove_binding(ActionId::SelectToggle, "Space");
+        app.keymap.add_binding(ActionId::QuickLook, "Space");
+
+        // 1. First Space opens QuickLook on alpha.txt.
+        dispatch_key(&mut app, &ctx, vec![key_event(Key::Space, Modifiers::NONE)]);
+        match &app.modal {
+            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[0].path),
+            _ => panic!("expected QuickLook modal to open on first hotkey press"),
+        }
+
+        // 2. Navigate next via ArrowDown / ArrowRight / j / l and previous via ArrowUp / ArrowLeft / k / h.
+        dispatch_key(&mut app, &ctx, vec![key_event(Key::ArrowDown, Modifiers::NONE)]);
+        match &app.modal {
+            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[1].path),
+            _ => panic!("expected QuickLook to remain open on beta.txt"),
+        }
+        assert_eq!(app.workspace.active_pane().snapshot.as_ref().unwrap().cursor, 1);
+
+        dispatch_key(&mut app, &ctx, vec![key_event(Key::ArrowRight, Modifiers::NONE)]);
+        match &app.modal {
+            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[2].path),
+            _ => panic!("expected QuickLook to remain open on gamma.txt"),
+        }
+        assert_eq!(app.workspace.active_pane().snapshot.as_ref().unwrap().cursor, 2);
+
+        dispatch_key(&mut app, &ctx, vec![key_event(Key::ArrowUp, Modifiers::NONE)]);
+        match &app.modal {
+            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[1].path),
+            _ => panic!("expected QuickLook to step back to beta.txt"),
+        }
+        assert_eq!(app.workspace.active_pane().snapshot.as_ref().unwrap().cursor, 1);
+
+        dispatch_key(&mut app, &ctx, vec![Event::Text("j".into())]);
+        match &app.modal {
+            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[2].path),
+            _ => panic!("expected QuickLook to step to gamma.txt on j"),
+        }
+        dispatch_key(&mut app, &ctx, vec![Event::Text("k".into())]);
+        match &app.modal {
+            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[1].path),
+            _ => panic!("expected QuickLook to step back to beta.txt on k"),
+        }
+        dispatch_key(
+            &mut app,
+            &ctx,
+            vec![key_event(Key::OpenBracket, Modifiers::COMMAND)],
+        );
+        match &app.modal {
+            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[0].path),
+            _ => panic!("expected QuickLook to step back to alpha.txt on Cmd+["),
+        }
+
+        // 3. Second Space press closes QuickLook cleanly!
+        dispatch_key(&mut app, &ctx, vec![key_event(Key::Space, Modifiers::NONE)]);
+        assert!(app.modal.is_none(), "second hotkey press must close QuickLook");
+
+        // 4. Default Shift+Space also opens and toggles closed.
+        dispatch_key(&mut app, &ctx, vec![key_event(Key::Space, Modifiers::SHIFT)]);
+        assert!(matches!(app.modal, Some(ModalState::QuickLook(_))));
+        dispatch_key(&mut app, &ctx, vec![key_event(Key::Space, Modifiers::SHIFT)]);
+        assert!(app.modal.is_none(), "second Shift+Space press must close QuickLook");
     }
 }

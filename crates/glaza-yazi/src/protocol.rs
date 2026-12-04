@@ -10,7 +10,7 @@ pub struct TabInfo {
 }
 
 /// Active directory display and sorting preferences reported by Yazi.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Preferences {
     pub sort_by: String,
     #[serde(default)]
@@ -24,7 +24,7 @@ pub struct Preferences {
 }
 
 /// Yanked (copied or cut) file paths tracked by Yazi.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct YankedState {
     pub is_cut: bool,
     #[serde(default)]
@@ -85,7 +85,7 @@ pub struct PluginCommandDef {
 }
 
 /// Complete state snapshot of the active Yazi session.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct Snapshot {
     pub cwd: String,
     pub parent: Option<String>,
