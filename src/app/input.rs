@@ -80,6 +80,7 @@ impl GlazaApp {
                         continue;
                     }
                     let mut stepped: isize = 0;
+                    let mut pdf_target_page: Option<usize> = None;
                     if let Some(ModalState::QuickLook(ql)) = &mut self.modal {
                         if ql.data.raster_dimensions().is_some() {
                             match combo.as_str() {
@@ -90,9 +91,31 @@ impl GlazaApp {
                                 _ => {}
                             }
                         }
-                        stepped = quick_look_step_for_combo(&combo);
+                        if let glaza_preview::PreviewData::Pdf {
+                            page, page_count, ..
+                        } = ql.data.as_ref()
+                            && *page_count > 1
+                        {
+                            match combo.as_str() {
+                                "PageDown" | "]" if *page < *page_count => {
+                                    pdf_target_page = Some(*page + 1);
+                                }
+                                "PageUp" | "[" if *page > 1 => {
+                                    pdf_target_page = Some(*page - 1);
+                                }
+                                _ => {}
+                            }
+                        }
+                        if pdf_target_page.is_none() {
+                            stepped = quick_look_step_for_combo(&combo);
+                        }
                     }
-                    if stepped != 0
+                    if let Some(target_page) = pdf_target_page
+                        && let Some(ModalState::QuickLook(mut ql)) = self.modal.take()
+                    {
+                        self.load_quick_look_pdf_page(&mut ql, target_page, ctx);
+                        self.modal = Some(ModalState::QuickLook(ql));
+                    } else if stepped != 0
                         && let Some(ModalState::QuickLook(mut ql)) = self.modal.take()
                     {
                         self.step_quick_look(&mut ql, stepped, ctx);

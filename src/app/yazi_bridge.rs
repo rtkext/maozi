@@ -7,7 +7,9 @@ use glaza_platform::{
     is_archive_path, list_applications_for_path, open_with_default, run_shell_command,
     toggle_quick_look,
 };
-use glaza_preview::{PreviewData, PreviewLimits, read_preview_with_limits};
+use glaza_preview::{
+    PreviewData, PreviewLimits, read_pdf_page_with_limits, read_preview_with_limits,
+};
 use glaza_yazi::{Action, Client, Entry, Snapshot, find_paste_conflicts};
 use glaza_yazi_config::expand_yazi_command;
 use std::{
@@ -901,6 +903,14 @@ impl GlazaApp {
                 tex_height,
                 total_bytes,
                 ..
+            }
+            | PreviewData::Pdf {
+                orig_width,
+                orig_height,
+                tex_width,
+                tex_height,
+                total_bytes,
+                ..
             } => {
                 if *total_bytes > limits.max_image_bytes
                     && matches!(data, PreviewData::Image { .. })
@@ -984,6 +994,40 @@ impl GlazaApp {
         let mut ql = QuickLookState::new_loading(entry);
         self.load_quick_look_into(&mut ql, entry, ctx);
         self.modal = Some(ModalState::QuickLook(Box::new(ql)));
+    }
+
+    /// Loads `target_page` (1-based) of an open PDF Quick Look modal without flashing blank.
+    pub(crate) fn load_quick_look_pdf_page(
+        &mut self,
+        ql: &mut QuickLookState,
+        target_page: usize,
+        ctx: &egui::Context,
+    ) {
+        self.ql_seq = self.ql_seq.wrapping_add(1);
+        let seq = self.ql_seq;
+        self.latest_ql_seq.store(seq, Ordering::Relaxed);
+        ql.seq = seq;
+
+        let max_mb = self.glaza_config.ui.effective_quicklook_max_mb();
+        let limits = PreviewLimits::for_quicklook(max_mb);
+        let path = ql.path.clone();
+        let fallback_bytes = ql.total_bytes;
+        let tx = self.tx.clone();
+        let ctx_clone = ctx.clone();
+        let latest_ql = self.latest_ql_seq.clone();
+        self.runtime.spawn(async move {
+            let res =
+                read_pdf_page_with_limits(&path, target_page, seq, Some(latest_ql), limits)
+                    .await
+                    .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(AppEvent::QuickLookLoaded {
+                seq,
+                path,
+                fallback_bytes,
+                result: Box::new(res),
+            });
+            ctx_clone.request_repaint();
+        });
     }
 
     /// Returns `(has_prev, has_next)` for stepping through visible pane entries inside Quick Look.

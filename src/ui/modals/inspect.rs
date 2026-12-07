@@ -240,6 +240,7 @@ fn draw_quick_look_header(
 ) {
     let t = mc.theme.clone();
     let mut step_delta: isize = 0;
+    let mut pdf_page_target: Option<usize> = None;
     let mut do_save = false;
     let mut do_revert = false;
 
@@ -309,6 +310,55 @@ fn draw_quick_look_header(
                     }
 
                     if let Some((orig_width, orig_height)) = ql.data.raster_dimensions() {
+                        if let PreviewData::Pdf {
+                            page, page_count, ..
+                        } = ql.data.as_ref()
+                        {
+                            if *page_count > 1 {
+                                let has_next_p = *page < *page_count;
+                                let has_prev_p = *page > 1;
+                                if ui
+                                    .add_enabled(
+                                        has_next_p,
+                                        egui::Button::new(
+                                            RichText::new("Pg >")
+                                                .monospace()
+                                                .size(11.0)
+                                                .color(if has_next_p { t.text } else { t.text_muted }),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_text("Next PDF page (PageDown / ])")
+                                    .clicked()
+                                {
+                                    pdf_page_target = Some(*page + 1);
+                                }
+                                draw_pill(
+                                    ui,
+                                    &format!("p.{page}/{page_count}"),
+                                    t.elevated_bg,
+                                    t.cyan,
+                                );
+                                if ui
+                                    .add_enabled(
+                                        has_prev_p,
+                                        egui::Button::new(
+                                            RichText::new("< Pg")
+                                                .monospace()
+                                                .size(11.0)
+                                                .color(if has_prev_p { t.text } else { t.text_muted }),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_text("Previous PDF page (PageUp / [)")
+                                    .clicked()
+                                {
+                                    pdf_page_target = Some(*page - 1);
+                                }
+                            } else {
+                                draw_pill(ui, "PDF · 1p", t.elevated_bg, t.cyan);
+                            }
+                        }
                         if let PreviewData::Video {
                             duration_text,
                             codec,
@@ -483,7 +533,9 @@ fn draw_quick_look_header(
     if do_save {
         mc.app.save_quick_look(ql, mc.ctx);
     }
-    if step_delta != 0 {
+    if let Some(target_page) = pdf_page_target {
+        mc.app.load_quick_look_pdf_page(ql, target_page, mc.ctx);
+    } else if step_delta != 0 {
         mc.app.step_quick_look(ql, step_delta, mc.ctx);
     }
 }
@@ -723,6 +775,9 @@ fn draw_quick_look_readonly(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &QuickLookSt
                     ui.label(RichText::new(line).monospace().size(12.5).color(t.text));
                 }
             }
-            PreviewData::Image { .. } | PreviewData::Video { .. } | PreviewData::Cancelled => {}
+            PreviewData::Image { .. }
+            | PreviewData::Video { .. }
+            | PreviewData::Pdf { .. }
+            | PreviewData::Cancelled => {}
         });
 }

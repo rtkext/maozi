@@ -150,6 +150,19 @@ fn draw_preview_header(
                         format!("{orig_width}×{orig_height} · {}", format_size(*total_bytes))
                     }
                 }
+                PreviewData::Pdf {
+                    page,
+                    page_count,
+                    orig_width,
+                    orig_height,
+                    total_bytes,
+                    ..
+                } => {
+                    format!(
+                        "PDF · p.{page}/{page_count} · {orig_width}×{orig_height} · {}",
+                        format_size(*total_bytes)
+                    )
+                }
                 PreviewData::Archive {
                     format,
                     total_bytes,
@@ -516,6 +529,24 @@ fn draw_preview_body(
                         t,
                     );
                 }
+                PreviewData::Pdf {
+                    page,
+                    page_count,
+                    total_bytes,
+                    orig_width,
+                    orig_height,
+                    ..
+                } => {
+                    draw_raster_preview(
+                        body_ui,
+                        texture.as_ref(),
+                        &format!(
+                            "Page {page} of {page_count} · {orig_width}×{orig_height} pt · {}",
+                            format_size(*total_bytes)
+                        ),
+                        t,
+                    );
+                }
                 PreviewData::Archive {
                     format,
                     entries,
@@ -664,6 +695,8 @@ pub(crate) fn draw_metadata_section(
             "▼ IMAGE & FILE"
         } else if meta.is_some_and(|m| !m.video_rows.is_empty()) {
             "▼ VIDEO & FILE"
+        } else if meta.is_some_and(|m| !m.document_rows.is_empty()) {
+            "▼ DOCUMENT & FILE"
         } else if meta.is_some_and(|m| !m.disk_image_rows.is_empty()) {
             "▼ DISK IMAGE & FILE"
         } else if entry.dir {
@@ -773,6 +806,14 @@ pub(crate) fn draw_metadata_section(
                 );
                 draw_meta_kv_subsection(
                     ui,
+                    "preview_meta_document_grid",
+                    "DOCUMENT",
+                    label_w,
+                    &m.document_rows,
+                    &t,
+                );
+                draw_meta_kv_subsection(
+                    ui,
                     "preview_meta_disk_grid",
                     "DISK IMAGE",
                     label_w,
@@ -783,6 +824,7 @@ pub(crate) fn draw_metadata_section(
             if meta.is_some_and(|m| {
                 !m.image_rows.is_empty()
                     || !m.video_rows.is_empty()
+                    || !m.document_rows.is_empty()
                     || !m.disk_image_rows.is_empty()
             }) {
                 draw_meta_subsection_divider(ui, if entry.dir { "FOLDER" } else { "FILE" }, &t);
@@ -969,6 +1011,7 @@ mod tests {
                 ("ASPECT RATIO".to_owned(), "3:4".to_owned()),
             ],
             video_rows: Vec::new(),
+            document_rows: Vec::new(),
             disk_image_rows: vec![("FORMAT".to_owned(), "UDZO".to_owned())],
         };
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 240.0));

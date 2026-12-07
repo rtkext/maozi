@@ -70,7 +70,7 @@ pub(crate) fn paint_entry_icon(
         t.image_fg
     } else if matches!(
         ext.as_str(),
-        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "dmg" | "iso" | "img"
+        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "dmg" | "iso" | "img" | "pdf"
     ) {
         t.red
     } else if matches!(
