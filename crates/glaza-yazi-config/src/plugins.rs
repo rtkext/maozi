@@ -265,6 +265,34 @@ impl InstalledPlugin {
     }
 }
 
+/// Native OS Trash backend when delegating Trash operations to `native-trash.yazi`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeTrashBackend {
+    /// Disabled: use Yazi's built-in `remove` unless triggered explicitly via keybinding.
+    #[default]
+    Off,
+    /// Fast OS-native Trash (`/usr/bin/trash` on macOS 15+, `gio trash` / `trash-put` on Linux).
+    Auto,
+    /// macOS Finder AppleScript Trash (preserves Finder Put Back & system Trash sound).
+    Finder,
+}
+
+impl NativeTrashBackend {
+    /// Returns `true` when native Trash plugin routing is disabled.
+    pub fn is_off(&self) -> bool {
+        matches!(self, Self::Off)
+    }
+
+    /// Returns Yazi plugin arguments selecting this backend.
+    pub fn plugin_args(&self) -> Vec<String> {
+        match self {
+            Self::Finder => vec!["--".to_owned(), "--backend=finder".to_owned()],
+            Self::Auto | Self::Off => Vec::new(),
+        }
+    }
+}
+
 /// Glaza `[plugins]` settings in `~/.config/glaza/config.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GlazaPluginsConfig {
@@ -274,6 +302,8 @@ pub struct GlazaPluginsConfig {
     pub run_previewers: bool,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub run_spotters: bool,
+    #[serde(default, skip_serializing_if = "NativeTrashBackend::is_off")]
+    pub native_trash: NativeTrashBackend,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled: Vec<String>,
 }
@@ -284,6 +314,7 @@ impl Default for GlazaPluginsConfig {
             enabled: true,
             run_previewers: true,
             run_spotters: true,
+            native_trash: NativeTrashBackend::Off,
             disabled: Vec::new(),
         }
     }
@@ -292,7 +323,11 @@ impl Default for GlazaPluginsConfig {
 impl GlazaPluginsConfig {
     /// Returns `true` when all `[plugins]` settings match their default values.
     pub fn is_default(&self) -> bool {
-        self.enabled && self.run_previewers && self.run_spotters && self.disabled.is_empty()
+        self.enabled
+            && self.run_previewers
+            && self.run_spotters
+            && self.native_trash.is_off()
+            && self.disabled.is_empty()
     }
 }
 

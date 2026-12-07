@@ -320,32 +320,10 @@ impl Client {
             }
             Action::Plugin { name, args } => {
                 ensure!(!name.trim().is_empty(), "Empty Yazi plugin name");
-                let mut rest = args.as_slice();
-                let mut sync_mode = false;
-                while let Some(first) = rest.first() {
-                    if first == "--" {
-                        rest = &rest[1..];
-                        break;
-                    }
-                    if first == "--sync" {
-                        sync_mode = true;
-                        rest = &rest[1..];
-                        continue;
-                    }
-                    break;
-                }
-                if rest.is_empty() && !sync_mode {
-                    self.exec(&["plugin", name.as_str()]).await?;
+                if name == "native-trash" {
+                    notice = self.native_trash_and_sync(&args).await?;
                 } else {
-                    let mut fields = vec![lua_quote(&name)];
-                    if sync_mode {
-                        fields.push("sync = true".to_owned());
-                    }
-                    for arg in rest {
-                        fields.push(lua_quote(arg));
-                    }
-                    let script = format!("ya.emit('plugin', {{ {} }})", fields.join(", "));
-                    self.exec(&["lua", &script]).await?;
+                    self.invoke_plugin_raw(&name, &args).await?;
                 }
             }
             Action::LuaCommand { name, args } => {
@@ -439,7 +417,79 @@ impl Client {
         self.snapshot().await
     }
 
+    async fn invoke_plugin_raw(&self, name: &str, args: &[String]) -> Result<()> {
+        let mut rest = args;
+        let mut sync_mode = false;
+        while let Some(first) = rest.first() {
+            if first == "--" {
+                rest = &rest[1..];
+                break;
+            }
+            if first == "--sync" {
+                sync_mode = true;
+                rest = &rest[1..];
+                continue;
+            }
+            break;
+        }
+        if rest.is_empty() && !sync_mode {
+            self.exec(&["plugin", name]).await?;
+        } else {
+            let mut fields = vec![lua_quote(name)];
+            if sync_mode {
+                fields.push("sync = true".to_owned());
+            }
+            for arg in rest {
+                fields.push(lua_quote(arg));
+            }
+            let script = format!("ya.emit('plugin', {{ {} }})", fields.join(", "));
+            self.exec(&["lua", &script]).await?;
+        }
+        Ok(())
+    }
+
+    async fn native_trash_and_sync(&self, args: &[String]) -> Result<Option<String>> {
+        let Some((before, target_strs, before_inodes, trash_before)) =
+            self.prepare_removal(false).await?
+        else {
+            return Ok(None);
+        };
+        let target_set: HashSet<String> = target_strs.iter().cloned().collect();
+        self.invoke_plugin_raw("native-trash", args).await?;
+        self.finish_removal(before, target_strs, &target_set, &before_inodes, &trash_before, false)
+            .await
+    }
+
     async fn remove_and_sync(&self, permanently: bool) -> Result<Option<String>> {
+        let Some((before, target_strs, before_inodes, trash_before)) =
+            self.prepare_removal(permanently).await?
+        else {
+            return Ok(None);
+        };
+        let target_set: HashSet<String> = target_strs.iter().cloned().collect();
+
+        if permanently {
+            self.exec(&["remove", "--permanently", "--force"]).await?;
+        } else {
+            self.exec(&["remove", "--force"]).await?;
+        }
+
+        self.finish_removal(
+            before,
+            target_strs,
+            &target_set,
+            &before_inodes,
+            &trash_before,
+            permanently,
+        )
+        .await
+    }
+
+    async fn prepare_removal(
+        &self,
+        permanently: bool,
+    ) -> Result<Option<(Snapshot, Vec<String>, Vec<(PathBuf, Option<(u64, u64)>)>, HashSet<PathBuf>)>>
+    {
         let before = self.snapshot().await?;
         let target_strs: Vec<String> = if !before.selected.is_empty() {
             before.selected.clone()
@@ -449,7 +499,6 @@ impl Client {
             return Ok(None);
         };
 
-        let target_set: HashSet<String> = target_strs.iter().cloned().collect();
         let before_inodes: Vec<(PathBuf, Option<(u64, u64)>)> = target_strs
             .iter()
             .map(|p| {
@@ -464,27 +513,38 @@ impl Client {
         } else {
             HashSet::new()
         };
+        Ok(Some((before, target_strs, before_inodes, trash_before)))
+    }
 
-        if permanently {
-            self.exec(&["remove", "--permanently", "--force"]).await?;
-        } else {
-            self.exec(&["remove", "--force"]).await?;
-        }
-
-        // Wait until Yazi's async task completes and updates folder.files so the cursor
+    async fn finish_removal(
+        &self,
+        before: Snapshot,
+        target_strs: Vec<String>,
+        target_set: &HashSet<String>,
+        before_inodes: &[(PathBuf, Option<(u64, u64)>)],
+        trash_before: &HashSet<PathBuf>,
+        permanently: bool,
+    ) -> Result<Option<String>> {
+        // Wait until the trash/remove task completes and updates folder.files so the cursor
         // lands on the next live file instead of pointing at a deleted entry.
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut last_refresh = Instant::now();
         let settled = loop {
             let snap = self.snapshot().await?;
+            if snap.plugin_notices.iter().any(|n| n.level == "error") {
+                break snap;
+            }
             let removed_from_view = snap.cwd != before.cwd
                 || !snap.files.iter().any(|f| target_set.contains(&f.path));
+            let removed_from_disk = target_strs
+                .iter()
+                .all(|p| Path::new(p).symlink_metadata().is_err());
             let hovered_alive = snap
                 .hovered
                 .as_ref()
                 .is_none_or(|h| Path::new(h).symlink_metadata().is_ok());
 
-            if removed_from_view && hovered_alive {
+            if removed_from_view && removed_from_disk && hovered_alive {
                 break snap;
             }
             if Instant::now() >= deadline {
@@ -512,7 +572,7 @@ impl Client {
         }
 
         if !permanently {
-            let restored_pairs = match_trashed_entries(&before_inodes, &trash_before);
+            let restored_pairs = match_trashed_entries(before_inodes, trash_before);
             if !restored_pairs.is_empty() {
                 let count = restored_pairs.len();
                 self.undo_stack.push(UndoEntry::RestoreFromTrash {
@@ -521,7 +581,16 @@ impl Client {
                     label: format!("Restored {count} item(s) from Trash"),
                 });
             }
-            return Ok(Some(format!("Moved {} item(s) to Trash (Cmd+Z to undo)", target_strs.len())));
+            let still_present = target_strs
+                .iter()
+                .all(|p| Path::new(p).symlink_metadata().is_ok());
+            if still_present {
+                return Ok(None);
+            }
+            return Ok(Some(format!(
+                "Moved {} item(s) to Trash (Cmd+Z to undo)",
+                target_strs.len()
+            )));
         }
 
         Ok(Some(format!("Deleted {} item(s)", target_strs.len())))

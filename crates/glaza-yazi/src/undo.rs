@@ -99,8 +99,16 @@ pub(crate) fn match_trashed_entries(
     let Some(trash_dir) = trash_directory() else {
         return Vec::new();
     };
-    let ino_map = map_dir_inodes(&trash_dir);
-    let mut new_in_trash: Vec<PathBuf> = snapshot_dir_entries(&trash_dir)
+    match_trashed_entries_in(&trash_dir, removed, trash_before)
+}
+
+pub(crate) fn match_trashed_entries_in(
+    trash_dir: &Path,
+    removed: &[(PathBuf, Option<(u64, u64)>)],
+    trash_before: &HashSet<PathBuf>,
+) -> Vec<(PathBuf, PathBuf)> {
+    let ino_map = map_dir_inodes(trash_dir);
+    let mut new_in_trash: Vec<PathBuf> = snapshot_dir_entries(trash_dir)
         .difference(trash_before)
         .cloned()
         .collect();
@@ -122,6 +130,20 @@ pub(crate) fn match_trashed_entries(
             used.insert(trashed.clone());
             pairs.push((trashed.clone(), orig.clone()));
             continue;
+        }
+        // On macOS without Full Disk Access, `read_dir("~/.Trash")` fails with EPERM while
+        // direct stat/rename on `~/.Trash/<name>` succeeds — match exact path by `(dev, ino)`!
+        if let Some(file_name) = orig.file_name() {
+            let direct = trash_dir.join(file_name);
+            if !used.contains(&direct)
+                && direct.symlink_metadata().is_ok()
+                && let Some(id) = opt_id
+                && file_identity(&direct) == Some(*id)
+            {
+                used.insert(direct.clone());
+                pairs.push((direct, orig.clone()));
+                continue;
+            }
         }
         let Some(stem) = orig.file_stem().and_then(|s| s.to_str()) else { continue };
         if let Some(found) = new_in_trash.iter().find(|cand| {

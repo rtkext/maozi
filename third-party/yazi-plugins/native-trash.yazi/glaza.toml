@@ -1,0 +1,4 @@
+description = "Native OS Trash deletion (macOS /usr/bin/trash & Finder Put Back, Linux gio trash) compatible with Cmd+Z and restore.yazi"
+default_key_on = "d"
+default_key_run = "plugin native-trash"
+default_key_desc = "Move to OS Trash natively"

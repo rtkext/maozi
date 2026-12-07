@@ -506,8 +506,9 @@ return {
         )
         .unwrap();
 
-        // 5. Third-party restore.yazi installed dynamically from repo disk
+        // 5. Third-party restore.yazi & native-trash.yazi installed dynamically from repo disk
         install_bundled_plugin_to(yazi_dir.path(), "restore", true).unwrap();
+        install_bundled_plugin_to(yazi_dir.path(), "native-trash", true).unwrap();
 
         // Wire init.lua with full-border setup + git-style _G.glaza extensions
         let existing_init = fs::read_to_string(yazi_dir.path().join("init.lua")).unwrap_or_default();
@@ -673,6 +674,43 @@ end
             audio_entry.badge.as_ref().map(|b| (b.text.as_str(), b.color.as_deref())),
             Some(("OK", Some("green")))
         );
+
+        // 6. Execute bundled native-trash.yazi on track.flac, verify OS Trash move + Undo restore.
+        let _ = client.browse(None).await.unwrap();
+        let after_hover = client
+            .dispatch(Action::HoverIndex {
+                index: after_lua
+                    .files
+                    .iter()
+                    .position(|e| e.name == "track.flac")
+                    .unwrap(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(after_hover.hovered.as_deref(), Some(audio.to_str().unwrap()));
+
+        let trashed_snap = client
+            .dispatch(Action::Plugin {
+                name: "native-trash".into(),
+                args: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert!(
+            !audio.exists(),
+            "native-trash plugin should move track.flac to OS Trash; notices={:?} snap_notice={:?}",
+            trashed_snap.plugin_notices,
+            trashed_snap.notice
+        );
+        let undone_snap = client.dispatch(Action::Undo).await.unwrap();
+        assert!(
+            audio.exists(),
+            "Cmd+Z undo should restore track.flac from Trash; trashed_notice={:?} undone_notice={:?} plugin_notices={:?}",
+            trashed_snap.notice,
+            undone_snap.notice,
+            trashed_snap.plugin_notices
+        );
+        assert!(undone_snap.files.iter().any(|e| e.name == "track.flac"));
 
         drop(session);
     }

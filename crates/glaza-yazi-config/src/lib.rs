@@ -21,8 +21,9 @@ pub use loader::{
     glob_match, save_keymap_mgr_toml, upsert_toml_key, validate_toml_str,
 };
 pub use plugins::{
-    GlazaPluginsConfig, InstalledPlugin, PluginConfig, PluginRule, YaziPackageDep,
-    discover_installed_plugins, load_package_toml, parse_yazi_shell_run, split_command_args,
+    GlazaPluginsConfig, InstalledPlugin, NativeTrashBackend, PluginConfig, PluginRule,
+    YaziPackageDep, discover_installed_plugins, load_package_toml, parse_yazi_shell_run,
+    split_command_args,
 };
 pub use types::{
     GlazaConfig, GlazaKeymapConfig, GlazaUiConfig, KeymapMgrSection, KeymapMode, MgrConfig,
@@ -366,6 +367,44 @@ rev = "abc1234"
         assert_eq!(
             fs::read_to_string(yazi_dir.path().join("init.lua")).unwrap(),
             init_after
+        );
+    }
+
+    #[test]
+    fn discovers_and_installs_native_trash_plugin_and_backend_config() {
+        use super::{
+            GlazaConfig, NativeTrashBackend, find_bundled_plugin, install_bundled_plugin_to,
+            is_bundled_plugin_installed_in,
+        };
+
+        let plug = find_bundled_plugin("native-trash").expect("native-trash bundled plugin");
+        assert_eq!(plug.default_key_on.as_deref(), Some("d"));
+        assert_eq!(plug.default_key_run, "plugin native-trash");
+
+        let yazi_dir = tempfile::tempdir().unwrap();
+        let rep = install_bundled_plugin_to(yazi_dir.path(), "native-trash", true).unwrap();
+        assert!(rep.added_keymap);
+        assert!(is_bundled_plugin_installed_in(yazi_dir.path(), "native-trash"));
+
+        let cfg = YaziConfig::load_from_dir(yazi_dir.path());
+        assert!(cfg.installed_plugin("native-trash").is_some_and(|p| p.has_entry));
+        assert!(cfg
+            .keymap_mgr
+            .prepend_keymap
+            .iter()
+            .any(|k| k.on == vec!["d"] && k.run == vec!["plugin native-trash"]));
+
+        let glaza_dir = tempfile::tempdir().unwrap();
+        let mut g = GlazaConfig::load_from_dir(glaza_dir.path());
+        assert_eq!(g.plugins.native_trash, NativeTrashBackend::Off);
+        g.plugins.native_trash = NativeTrashBackend::Finder;
+        g.save_config_toml();
+
+        let reloaded = GlazaConfig::load_from_dir(glaza_dir.path());
+        assert_eq!(reloaded.plugins.native_trash, NativeTrashBackend::Finder);
+        assert_eq!(
+            reloaded.plugins.native_trash.plugin_args(),
+            vec!["--", "--backend=finder"]
         );
     }
 
