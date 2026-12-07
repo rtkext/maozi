@@ -120,7 +120,7 @@ fn draw_preview_header(
         );
 
         let meta_label = match &app.preview.state {
-            PreviewState::Loaded { data, .. } => match data.as_ref() {
+            PreviewState::Loaded { path, data, .. } if path == &entry.path => match data.as_ref() {
                 PreviewData::Directory { total, .. } => format!("{total} items"),
                 PreviewData::Text {
                     language,
@@ -177,7 +177,7 @@ fn draw_preview_header(
                 PreviewData::Empty { message, .. } => message.clone(),
                 PreviewData::Cancelled => "Loading…".to_owned(),
             },
-            PreviewState::Loading(_) => "Loading…".to_owned(),
+            PreviewState::Loading { .. } | PreviewState::Loaded { .. } => "Loading…".to_owned(),
             _ => {
                 if entry.dir {
                     "Directory".to_owned()
@@ -227,7 +227,9 @@ fn draw_preview_header(
             {
                 toggle_meta = true;
             }
-            if let PreviewState::Loaded { data, .. } = &app.preview.state {
+            if let PreviewState::Loaded { path, data, .. } = &app.preview.state
+                && path == &entry.path
+            {
                 match data.as_ref() {
                     PreviewData::Text { content, .. } => {
                         if ui.small_button("Copy").clicked() {
@@ -274,6 +276,7 @@ fn draw_preview_header(
         app.preview.show_metadata = !app.preview.show_metadata;
         app.glaza_config.ui.show_metadata = Some(app.preview.show_metadata);
         app.glaza_config.save_config_toml();
+        app.ensure_preview_metadata(entry, ctx);
     }
 }
 
@@ -292,8 +295,8 @@ fn draw_preview_body(
 
     match &mut app.preview.state {
         PreviewState::Idle => {}
-        PreviewState::Loading(meta_opt) => {
-            active_meta = meta_opt.clone();
+        PreviewState::Loading { metadata, .. } => {
+            active_meta = metadata.clone();
             body_ui.centered_and_justified(|ui| {
                 ui.label(RichText::new("Loading preview…").monospace().color(t.text_muted));
             });
@@ -305,11 +308,22 @@ fn draw_preview_body(
             });
         }
         PreviewState::Loaded {
+            path,
+            metadata,
+            ..
+        } if path != &entry.path => {
+            let _ = metadata;
+            body_ui.centered_and_justified(|ui| {
+                ui.label(RichText::new("Loading preview…").monospace().color(t.text_muted));
+            });
+        }
+        PreviewState::Loaded {
             data,
             texture,
             rendered_lines,
             lines_cache,
             metadata,
+            ..
         } => {
             active_meta = metadata.clone();
             match data.as_ref() {
@@ -718,6 +732,7 @@ pub(crate) fn draw_metadata_section(
         app.preview.show_metadata = !app.preview.show_metadata;
         app.glaza_config.ui.show_metadata = Some(app.preview.show_metadata);
         app.glaza_config.save_config_toml();
+        app.ensure_preview_metadata(entry, inner_ui.ctx());
         return;
     }
     if !expanded {

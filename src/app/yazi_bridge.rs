@@ -831,6 +831,12 @@ impl GlazaApp {
         }
     }
 
+    /// Cancels any in-flight Quick Look background worker so late responses cannot fire.
+    pub(crate) fn cancel_quick_look_loads(&mut self) {
+        self.ql_seq = self.ql_seq.wrapping_add(1);
+        self.latest_ql_seq.store(self.ql_seq, Ordering::Relaxed);
+    }
+
     /// Toggle Glaza's built-in Quick Look window for the active pane's hovered entry.
     pub(crate) fn trigger_quick_look(&mut self, ctx: &egui::Context) {
         if let Some(ModalState::QuickLook(ql)) = &mut self.modal {
@@ -838,6 +844,7 @@ impl GlazaApp {
                 ql.confirm_discard = true;
                 return;
             }
+            self.cancel_quick_look_loads();
             self.modal = None;
             return;
         }
@@ -847,14 +854,18 @@ impl GlazaApp {
         self.open_quick_look_for_entry(&entry, ctx);
     }
 
-    /// Populates `ql` for `entry`, reusing cached previews when warm or loading asynchronously.
+    /// Populates `ql` for `entry`, reusing exact cached/live previews when warm and never leaking
+    /// stale previous-file `PreviewState` during cursor debounce or asynchronous loads.
     pub(crate) fn load_quick_look_into(
         &mut self,
         ql: &mut QuickLookState,
         entry: &Entry,
         ctx: &egui::Context,
     ) {
-        *ql = QuickLookState::new_loading(entry);
+        self.ql_seq = self.ql_seq.wrapping_add(1);
+        let seq = self.ql_seq;
+        self.latest_ql_seq.store(seq, Ordering::Relaxed);
+        *ql = QuickLookState::new_loading_with_seq(entry, seq);
 
         let max_mb = self.glaza_config.ui.effective_quicklook_max_mb();
         let limits = PreviewLimits::for_quicklook(max_mb);
@@ -866,24 +877,47 @@ impl GlazaApp {
             .as_ref()
             .is_some_and(|s| s.pref.show_hidden);
 
-        let cache_usable = |data: &PreviewData| match data {
+        let cache_exact_usable = |data: &PreviewData| match data {
             // Do not reuse a Binary fallback from the 24 MB side pane when Quick Look allows larger files.
             PreviewData::Binary { total_bytes, .. } => *total_bytes > limits.max_image_bytes,
-            PreviewData::Image { total_bytes, .. } => *total_bytes <= limits.max_image_bytes,
+            PreviewData::Image {
+                orig_width,
+                orig_height,
+                tex_width,
+                tex_height,
+                total_bytes,
+                ..
+            }
+            | PreviewData::Video {
+                orig_width,
+                orig_height,
+                tex_width,
+                tex_height,
+                total_bytes,
+                ..
+            } => {
+                if *total_bytes > limits.max_image_bytes
+                    && matches!(data, PreviewData::Image { .. })
+                {
+                    return false;
+                }
+                let orig_max = (*orig_width).max(*orig_height);
+                let tex_max = (*tex_width).max(*tex_height);
+                // Reusable without reload when already at native pixels or at Quick Look resolution.
+                orig_max <= tex_max || tex_max >= limits.max_image_dim as usize
+            }
+            PreviewData::Text {
+                truncated: true,
+                total_bytes,
+                ..
+            } => *total_bytes <= limits.max_text_bytes as u64,
             _ => true,
         };
 
-        let cached_hit = self
-            .preview
-            .cache
-            .iter()
-            .find(|c| {
-                c.path == entry.path
-                    && c.mtime == entry.mtime
-                    && c.show_hidden == show_hidden
-                    && cache_usable(&c.data)
-            })
-            .map(|c| (c.data.clone(), c.texture.clone()));
+        let cached_entry = self.preview.cache.iter().find(|c| {
+            c.path == entry.path && c.mtime == entry.mtime && c.show_hidden == show_hidden
+        });
+        let cached_hit = cached_entry.map(|c| (c.data.clone(), c.texture.clone()));
 
         let live_hit = if cached_hit.is_none()
             && self
@@ -891,8 +925,17 @@ impl GlazaApp {
                 .active_pane()
                 .hovered_entry()
                 .is_some_and(|h| h.path == entry.path)
-            && let PreviewState::Loaded { data, texture, .. } = &self.preview.state
-            && cache_usable(data)
+            && let PreviewState::Loaded {
+                path: loaded_path,
+                mtime: loaded_mtime,
+                show_hidden: loaded_hidden,
+                data,
+                texture,
+                ..
+            } = &self.preview.state
+            && *loaded_path == entry.path
+            && *loaded_mtime == entry.mtime
+            && *loaded_hidden == show_hidden
         {
             Some((data.clone(), texture.clone()))
         } else {
@@ -900,19 +943,28 @@ impl GlazaApp {
         };
 
         if let Some((data, texture)) = cached_hit.or(live_hit) {
-            ql.apply_preview(data, texture, entry.size);
-            return;
+            if cache_exact_usable(&data) {
+                ql.apply_preview(data, texture, entry.size);
+                return;
+            }
+            // If we have a lower-res 640px preview texture for the exact same file, show it
+            // immediately while Quick Look decodes the crisp 1280px texture in the background.
+            if data.raster_dimensions().is_some() && texture.is_some() {
+                ql.apply_preview(data, texture, entry.size);
+            }
         }
 
         let path = entry.path.clone();
         let fallback_bytes = entry.size;
         let tx = self.tx.clone();
         let ctx_clone = ctx.clone();
+        let latest_ql = self.latest_ql_seq.clone();
         self.runtime.spawn(async move {
-            let res = read_preview_with_limits(&path, show_hidden, 0, None, limits)
+            let res = read_preview_with_limits(&path, show_hidden, seq, Some(latest_ql), limits)
                 .await
                 .map_err(|e| format!("{e:#}"));
             let _ = tx.send(AppEvent::QuickLookLoaded {
+                seq,
                 path,
                 fallback_bytes,
                 result: Box::new(res),
@@ -977,7 +1029,7 @@ impl GlazaApp {
                 ql.save_error = None;
                 ql.confirm_discard = false;
                 ql.save_flash_until = Some(Instant::now() + Duration::from_secs(2));
-                self.preview.cache.retain(|c| c.path != ql.path);
+                self.preview.invalidate_path(&ql.path);
                 let pane_id = self.workspace.active_pane;
                 self.dispatch_pane(pane_id, Action::Refresh, HistoryOp::None, ctx);
                 self.schedule_shared_preview(0, ctx);

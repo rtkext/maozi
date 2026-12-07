@@ -800,6 +800,8 @@ impl GlazaApp {
     fn exec_system_action(&mut self, pane_id: usize, action_id: ActionId, ctx: &egui::Context) {
         match action_id {
             ActionId::Refresh => {
+                self.preview.cache.clear();
+                self.preview.state = PreviewState::Idle;
                 self.dispatch_pane(pane_id, Action::Refresh, HistoryOp::None, ctx);
             }
             ActionId::ShellBg => self.open_shell_modal(false),

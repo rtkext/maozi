@@ -24,6 +24,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
+        atomic::AtomicU64,
         mpsc::{self, Receiver, Sender},
     },
     time::{Duration, Instant},
@@ -46,6 +47,8 @@ pub(crate) struct GlazaApp {
     pub(crate) workspace: WorkspaceState,
     pub(crate) nav_input: NavInputState,
     pub(crate) preview: PreviewController,
+    pub(crate) ql_seq: u64,
+    pub(crate) latest_ql_seq: Arc<AtomicU64>,
 
     pub(crate) keymap: KeymapStore,
     pub(crate) theme_mgr: ThemeManager,
@@ -142,6 +145,8 @@ impl GlazaApp {
             workspace: WorkspaceState::new(stage_ratio, parent_ratio),
             nav_input: NavInputState::default(),
             preview,
+            ql_seq: 0,
+            latest_ql_seq: Arc::new(AtomicU64::new(0)),
             keymap,
             theme_mgr,
             ui_theme,

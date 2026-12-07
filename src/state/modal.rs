@@ -90,6 +90,7 @@ impl QuickLookZoom {
 }
 
 pub(crate) struct QuickLookState {
+    pub seq: u64,
     pub path: String,
     pub name: String,
     pub total_bytes: u64,
@@ -107,7 +108,12 @@ pub(crate) struct QuickLookState {
 
 impl QuickLookState {
     pub(crate) fn new_loading(entry: &Entry) -> Self {
+        Self::new_loading_with_seq(entry, 0)
+    }
+
+    pub(crate) fn new_loading_with_seq(entry: &Entry, seq: u64) -> Self {
         Self {
+            seq,
             path: entry.path.clone(),
             name: entry.name.clone(),
             total_bytes: entry.size,
@@ -131,6 +137,25 @@ impl QuickLookState {
         data: Arc<PreviewData>,
         texture: Option<TextureHandle>,
         fallback_bytes: u64,
+    ) {
+        self.apply_preview_inner(data, texture, fallback_bytes, true);
+    }
+
+    pub(crate) fn apply_preview_preserving_zoom(
+        &mut self,
+        data: Arc<PreviewData>,
+        texture: Option<TextureHandle>,
+        fallback_bytes: u64,
+    ) {
+        self.apply_preview_inner(data, texture, fallback_bytes, false);
+    }
+
+    fn apply_preview_inner(
+        &mut self,
+        data: Arc<PreviewData>,
+        texture: Option<TextureHandle>,
+        fallback_bytes: u64,
+        reset_zoom: bool,
     ) {
         self.total_bytes = match data.as_ref() {
             PreviewData::Text { total_bytes, .. }
@@ -162,7 +187,9 @@ impl QuickLookState {
         self.save_error = None;
         self.save_flash_until = None;
         self.confirm_discard = false;
-        self.zoom = QuickLookZoom::default();
+        if reset_zoom {
+            self.zoom = QuickLookZoom::default();
+        }
         self.loading = false;
     }
 

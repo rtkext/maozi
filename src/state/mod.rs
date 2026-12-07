@@ -32,7 +32,12 @@ pub(crate) enum AppEvent {
         mtime: Option<f64>,
         show_hidden: bool,
         result: Box<Result<PreviewData, String>>,
-        metadata: Option<FileMetadata>,
+    },
+    PreviewMetadataLoaded {
+        path: String,
+        mtime: Option<f64>,
+        show_hidden: bool,
+        metadata: FileMetadata,
     },
     SearchResults {
         seq: u64,
@@ -55,6 +60,7 @@ pub(crate) enum AppEvent {
         result: Result<PluginBridgeOutput, String>,
     },
     QuickLookLoaded {
+        seq: u64,
         path: String,
         fallback_bytes: u64,
         result: Box<Result<PreviewData, String>>,

@@ -37,7 +37,6 @@ impl GlazaApp {
                     mtime,
                     show_hidden,
                     result,
-                    metadata,
                 } => {
                     if seq != self.preview.seq {
                         continue;
@@ -47,6 +46,20 @@ impl GlazaApp {
                             if matches!(data, PreviewData::Cancelled) {
                                 continue;
                             }
+                            let existing_meta = match &self.preview.state {
+                                PreviewState::Loading {
+                                    path: cur_path,
+                                    mtime: cur_mtime,
+                                    show_hidden: cur_hidden,
+                                    metadata,
+                                } if *cur_path == path
+                                    && *cur_mtime == mtime
+                                    && *cur_hidden == show_hidden =>
+                                {
+                                    metadata.clone()
+                                }
+                                _ => None,
+                            };
                             let texture_id = format!("preview:{path}:{seq}");
                             let (texture, approx_bytes) =
                                 upload_image_texture(ctx, &mut data, &texture_id);
@@ -65,26 +78,62 @@ impl GlazaApp {
                             let data = Arc::new(data);
                             let rendered_lines = lines_cache.len().min(450);
                             self.preview.insert_cache(CachedPreview {
-                                path,
+                                path: path.clone(),
                                 mtime,
                                 show_hidden,
                                 data: Arc::clone(&data),
                                 texture: texture.clone(),
                                 lines_cache: Arc::clone(&lines_cache),
-                                metadata: metadata.clone(),
+                                metadata: existing_meta.clone(),
                                 approx_bytes,
                             });
                             self.preview.state = PreviewState::Loaded {
+                                path,
+                                mtime,
+                                show_hidden,
                                 data,
                                 texture,
                                 rendered_lines,
                                 lines_cache,
-                                metadata,
+                                metadata: existing_meta,
                             };
                         }
                         Err(err) => {
                             self.preview.state = PreviewState::Error(err);
                         }
+                    }
+                }
+                AppEvent::PreviewMetadataLoaded {
+                    path,
+                    mtime,
+                    show_hidden,
+                    metadata,
+                } => {
+                    if let Some(cached) = self.preview.cache.iter_mut().find(|c| {
+                        c.path == path && c.mtime == mtime && c.show_hidden == show_hidden
+                    }) {
+                        cached.metadata = Some(metadata.clone());
+                    }
+                    match &mut self.preview.state {
+                        PreviewState::Loading {
+                            path: cur_path,
+                            mtime: cur_mtime,
+                            show_hidden: cur_hidden,
+                            metadata: slot,
+                        }
+                        | PreviewState::Loaded {
+                            path: cur_path,
+                            mtime: cur_mtime,
+                            show_hidden: cur_hidden,
+                            metadata: slot,
+                            ..
+                        } if *cur_path == path
+                            && *cur_mtime == mtime
+                            && *cur_hidden == show_hidden =>
+                        {
+                            *slot = Some(metadata);
+                        }
+                        _ => {}
                     }
                 }
                 AppEvent::SearchResults { seq, result } => {
@@ -204,19 +253,32 @@ impl GlazaApp {
                     }
                 }
                 AppEvent::QuickLookLoaded {
+                    seq,
                     path,
                     fallback_bytes,
                     result,
                 } => {
                     if let Some(ModalState::QuickLook(ql)) = &mut self.modal
+                        && ql.seq == seq
                         && ql.path == path
                     {
                         match *result {
                             Ok(mut data) => {
-                                let texture_id = format!("ql:{path}");
+                                if matches!(data, PreviewData::Cancelled) {
+                                    continue;
+                                }
+                                let texture_id = format!("ql:{path}:{seq}");
                                 let (texture, _) =
                                     upload_image_texture(ctx, &mut data, &texture_id);
-                                ql.apply_preview(Arc::new(data), texture, fallback_bytes);
+                                if ql.loading {
+                                    ql.apply_preview(Arc::new(data), texture, fallback_bytes);
+                                } else {
+                                    ql.apply_preview_preserving_zoom(
+                                        Arc::new(data),
+                                        texture,
+                                        fallback_bytes,
+                                    );
+                                }
                             }
                             Err(err) => {
                                 ql.apply_preview(

@@ -28,6 +28,7 @@ impl GlazaApp {
                     if ql.is_dirty() && !ql.confirm_discard {
                         ql.confirm_discard = true;
                     } else {
+                        self.cancel_quick_look_loads();
                         self.modal = None;
                     }
                 } else {
@@ -495,6 +496,9 @@ mod tests {
         app.workspace.panes[0].snapshot = Some(Arc::new(snap));
         // Warm cached previews so QuickLook transitions synchronously inside tests.
         app.preview.state = PreviewState::Loaded {
+            path: entries[0].path.clone(),
+            mtime: entries[0].mtime,
+            show_hidden: false,
             data: Arc::new(PreviewData::Text {
                 language: "text".to_owned(),
                 content: "alpha content".to_owned(),
@@ -685,5 +689,85 @@ mod tests {
         assert_eq!(app.pending_keys, vec!["c"]);
         dispatch_key(&mut app, &ctx, vec![Event::Text("c".into())]);
         assert!(app.pending_keys.is_empty());
+    }
+
+    #[test]
+    fn preview_and_quick_look_avoid_stale_content_and_seq_races() {
+        let ctx = egui::Context::default();
+        let (_root, mut app, entries) = setup_app_with_files(&ctx);
+
+        // Cursor moves optimistically to beta.txt while preview.state still holds alpha.txt
+        // (e.g. inside the 25ms cursor debounce window or before PreviewLoaded arrives).
+        app.move_cursor_to(0, 1, &ctx);
+        assert_eq!(
+            app.workspace.active_pane().hovered_entry().map(|e| e.path.as_str()),
+            Some(entries[1].path.as_str())
+        );
+
+        app.open_quick_look_for_entry(&entries[1], &ctx);
+        let ql_seq_beta = match &app.modal {
+            Some(ModalState::QuickLook(ql)) => {
+                assert_eq!(ql.path, entries[1].path);
+                assert!(
+                    ql.loading,
+                    "QuickLook must not reuse previous file alpha.txt PreviewState::Loaded for beta.txt"
+                );
+                assert_ne!(ql.text_buffer.as_deref(), Some("alpha content"));
+                ql.seq
+            }
+            _ => panic!("expected QuickLook modal"),
+        };
+
+        // Late QuickLookLoaded from an older seq (even matching the same path) must be ignored.
+        let _ = app.tx.send(crate::state::AppEvent::QuickLookLoaded {
+            seq: ql_seq_beta.saturating_sub(1),
+            path: entries[1].path.clone(),
+            fallback_bytes: entries[1].size,
+            result: Box::new(Ok(PreviewData::Text {
+                language: "text".to_owned(),
+                content: "STALE ALPHA".to_owned(),
+                lines: 1,
+                total_bytes: 11,
+                truncated: false,
+            })),
+        });
+        app.poll_events(&ctx);
+        match &app.modal {
+            Some(ModalState::QuickLook(ql)) => {
+                assert!(ql.loading, "stale seq event must be dropped");
+                assert_ne!(ql.text_buffer.as_deref(), Some("STALE ALPHA"));
+            }
+            _ => panic!("expected QuickLook modal"),
+        }
+
+        // Matching seq delivers beta.txt cleanly.
+        let _ = app.tx.send(crate::state::AppEvent::QuickLookLoaded {
+            seq: ql_seq_beta,
+            path: entries[1].path.clone(),
+            fallback_bytes: entries[1].size,
+            result: Box::new(Ok(PreviewData::Text {
+                language: "text".to_owned(),
+                content: "beta content".to_owned(),
+                lines: 1,
+                total_bytes: 12,
+                truncated: false,
+            })),
+        });
+        app.poll_events(&ctx);
+        match &app.modal {
+            Some(ModalState::QuickLook(ql)) => {
+                assert!(!ql.loading);
+                assert_eq!(ql.text_buffer.as_deref(), Some("beta content"));
+            }
+            _ => panic!("expected QuickLook modal"),
+        }
+
+        // In-flight PreviewState::Loading for beta.txt must not be cancelled/restarted
+        // when apply_snapshot triggers schedule_shared_preview(0) again for the same entry.
+        app.preview.debounce = None;
+        app.start_preview_load(&entries[1], &ctx);
+        let seq_first = app.preview.seq;
+        app.start_preview_load(&entries[1], &ctx);
+        assert_eq!(app.preview.seq, seq_first);
     }
 }

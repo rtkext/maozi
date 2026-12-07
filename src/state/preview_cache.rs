@@ -8,12 +8,20 @@ use std::{
 };
 
 const MAX_PREVIEW_CACHE_ENTRIES: usize = 8;
-const MAX_PREVIEW_CACHE_BYTES: usize = 24 * 1024 * 1024;
+const MAX_PREVIEW_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 pub(crate) enum PreviewState {
     Idle,
-    Loading(Option<FileMetadata>),
+    Loading {
+        path: String,
+        mtime: Option<f64>,
+        show_hidden: bool,
+        metadata: Option<FileMetadata>,
+    },
     Loaded {
+        path: String,
+        mtime: Option<f64>,
+        show_hidden: bool,
         data: Arc<PreviewData>,
         texture: Option<TextureHandle>,
         rendered_lines: usize,
@@ -63,6 +71,19 @@ impl Default for PreviewController {
 }
 
 impl PreviewController {
+    pub(crate) fn invalidate_path(&mut self, path: &str) {
+        self.cache.retain(|e| e.path != path);
+        let reset_state = match &self.state {
+            PreviewState::Loading { path: p, .. } | PreviewState::Loaded { path: p, .. } => {
+                p == path
+            }
+            _ => false,
+        };
+        if reset_state {
+            self.state = PreviewState::Idle;
+        }
+    }
+
     pub(crate) fn insert_cache(&mut self, item: CachedPreview) {
         self.cache.retain(|e| e.path != item.path);
         self.cache.push_back(item);
