@@ -7,19 +7,30 @@ use crate::{
 use glaza_platform::{extract_video_first_frame_png, read_video_probe, video_mime};
 use std::{path::Path, sync::atomic::AtomicU64};
 
-/// Extracts frame 0 of a video file as RGBA8 alongside duration and codec metadata.
+/// Extracts frame 0 of a video file as RGBA8 using `MAX_PREVIEW_IMAGE_DIM`.
 pub fn read_video_preview(
     path: &Path,
     total_bytes: u64,
     seq: u64,
     latest_seq: Option<&AtomicU64>,
 ) -> Option<PreviewData> {
+    read_video_preview_with_dim(path, total_bytes, seq, latest_seq, MAX_PREVIEW_IMAGE_DIM)
+}
+
+/// Extracts frame 0 of a video file as RGBA8 downscaled within `max_dim`.
+pub fn read_video_preview_with_dim(
+    path: &Path,
+    total_bytes: u64,
+    seq: u64,
+    latest_seq: Option<&AtomicU64>,
+    max_dim: u32,
+) -> Option<PreviewData> {
     let mime = video_mime(path)?;
     if is_cancelled(seq, latest_seq) {
         return Some(PreviewData::Cancelled);
     }
 
-    let png_bytes = extract_video_first_frame_png(path, MAX_PREVIEW_IMAGE_DIM)?;
+    let png_bytes = extract_video_first_frame_png(path, max_dim.max(64))?;
     if is_cancelled(seq, latest_seq) {
         return Some(PreviewData::Cancelled);
     }

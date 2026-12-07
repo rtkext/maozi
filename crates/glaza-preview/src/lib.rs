@@ -14,8 +14,8 @@ pub use highlight::{
 pub use loader::{read_preview, read_preview_with_limits};
 pub use metadata::read_metadata;
 pub use model::{
-    FileMetadata, MAX_PREVIEW_IMAGE_DIM, PreviewData, PreviewDirItem, PreviewLimits, SearchResult,
-    guess_mime_for_path,
+    FileMetadata, MAX_PREVIEW_IMAGE_DIM, MAX_QUICKLOOK_IMAGE_DIM, PreviewData, PreviewDirItem,
+    PreviewLimits, SearchResult, guess_mime_for_path,
 };
 pub use search::{
     list_fzf_candidates, search_files, yazi_smart_matches, yazi_smart_tokens_match,
@@ -153,20 +153,25 @@ mod tests {
             .unwrap(),
             PreviewData::Binary { .. }
         ));
+        let preview_limits = crate::PreviewLimits::for_preview();
         let generous = crate::PreviewLimits::for_quicklook(32);
+        assert!(preview_limits.max_image_dim < generous.max_image_dim);
         assert!(generous.max_image_bytes > 25 * 1024 * 1024);
-        assert!(matches!(
-            crate::read_preview_with_limits(
-                img_path.to_str().unwrap(),
-                false,
-                1,
-                Some(Arc::clone(&seq)),
-                generous
-            )
-            .await
-            .unwrap(),
-            PreviewData::Image { .. }
-        ));
+        match crate::read_preview_with_limits(
+            img_path.to_str().unwrap(),
+            false,
+            1,
+            Some(Arc::clone(&seq)),
+            generous,
+        )
+        .await
+        .unwrap()
+        {
+            PreviewData::Image { tex_width, .. } => {
+                assert_eq!(tex_width, crate::MAX_QUICKLOOK_IMAGE_DIM as usize);
+            }
+            other => panic!("expected quicklook image preview, got {other:?}"),
+        }
 
         // Extended image metadata and HEIC/disk image MIME recognition.
         let img_meta = read_metadata(img_path.to_str().unwrap(), None).unwrap();

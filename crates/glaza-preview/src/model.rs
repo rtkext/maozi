@@ -6,8 +6,10 @@ pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 pub const MAX_TEXT_LINES: usize = 2000;
 /// Maximum image file size (in bytes) decoded for preview.
 pub const MAX_IMAGE_BYTES: u64 = 24 * 1024 * 1024;
-/// Maximum width or height (in pixels) for downscaled preview images.
-pub const MAX_PREVIEW_IMAGE_DIM: u32 = 1280;
+/// Maximum width or height (in pixels) for downscaled side-pane preview images.
+pub const MAX_PREVIEW_IMAGE_DIM: u32 = 640;
+/// Maximum width or height (in pixels) for Quick Look modal images.
+pub const MAX_QUICKLOOK_IMAGE_DIM: u32 = 1280;
 /// Maximum file size (in bytes) hashed for metadata checksums.
 pub const MAX_CHECKSUM_BYTES: u64 = 32 * 1024 * 1024;
 /// Maximum number of entries returned in a directory preview.
@@ -15,31 +17,39 @@ pub const MAX_DIR_ITEMS: usize = 300;
 /// Maximum search results returned by file and content searches.
 pub const MAX_SEARCH_RESULTS: usize = 200;
 
-/// Configurable size and line limits for preview / Quick Look loading.
+/// Configurable size, resolution, and line limits for preview / Quick Look loading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreviewLimits {
     pub max_image_bytes: u64,
+    pub max_image_dim: u32,
     pub max_text_bytes: usize,
     pub max_text_lines: usize,
 }
 
 impl Default for PreviewLimits {
     fn default() -> Self {
-        Self {
-            max_image_bytes: MAX_IMAGE_BYTES,
-            max_text_bytes: MAX_TEXT_BYTES,
-            max_text_lines: MAX_TEXT_LINES,
-        }
+        Self::for_preview()
     }
 }
 
 impl PreviewLimits {
-    /// Builds limits for Glaza Quick Look with the configured `max_file_mb` ceiling.
+    /// Lightweight limits for the shared side preview pane (faster decode, lower memory).
+    pub fn for_preview() -> Self {
+        Self {
+            max_image_bytes: MAX_IMAGE_BYTES,
+            max_image_dim: MAX_PREVIEW_IMAGE_DIM,
+            max_text_bytes: MAX_TEXT_BYTES,
+            max_text_lines: MAX_TEXT_LINES,
+        }
+    }
+
+    /// Higher-resolution limits for the Glaza Quick Look modal with the configured `max_file_mb` ceiling.
     pub fn for_quicklook(max_file_mb: u64) -> Self {
         let clamped_mb = max_file_mb.clamp(1, 1024);
         let max_bytes = clamped_mb * 1024 * 1024;
         Self {
             max_image_bytes: max_bytes,
+            max_image_dim: MAX_QUICKLOOK_IMAGE_DIM,
             max_text_bytes: (max_bytes as usize).clamp(MAX_TEXT_BYTES, 2 * 1024 * 1024),
             max_text_lines: MAX_TEXT_LINES.max(8000),
         }

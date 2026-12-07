@@ -80,12 +80,14 @@ pub async fn read_preview_with_limits(
     if glaza_platform::is_video_path(path) {
         let vid_path = path.to_path_buf();
         let latest_owned = latest_seq.clone();
+        let vid_dim = limits.max_image_dim;
         if let Some(vid_preview) = tokio::task::spawn_blocking(move || {
-            handlers::video::read_video_preview(
+            handlers::video::read_video_preview_with_dim(
                 &vid_path,
                 total_bytes,
                 seq,
                 latest_owned.as_deref(),
+                vid_dim,
             )
         })
         .await
@@ -99,13 +101,15 @@ pub async fn read_preview_with_limits(
         let img_path = path.to_path_buf();
         let latest_owned = latest_seq.clone();
         let img_limit = limits.max_image_bytes;
+        let img_dim = limits.max_image_dim;
         if let Some(img_preview) = tokio::task::spawn_blocking(move || {
-            handlers::image::read_image_preview_with_limit(
+            handlers::image::read_image_preview_with_limits(
                 &img_path,
                 total_bytes,
                 seq,
                 latest_owned.as_deref(),
                 img_limit,
+                img_dim,
             )
         })
         .await
