@@ -3,6 +3,7 @@
 
 pub mod archive;
 pub mod document;
+pub mod fonts;
 pub mod fs_meta;
 pub mod launch;
 pub mod macos_apps;
@@ -18,6 +19,10 @@ pub use archive::{
 pub use document::{
     PdfPageBitmap, PdfRenderOutput, is_pdf_path, read_pdf_metadata_rows,
     render_pdf_page_png_fallback, render_pdf_page_rgba,
+};
+pub use fonts::{
+    DiscoveredFont, discover_system_fonts, is_valid_sfnt_font_bytes, read_validated_font_bytes,
+    resolve_and_validate_font,
 };
 pub use fs_meta::{
     default_app_for_path, file_identity, format_system_time_meta, format_unix_perms,
