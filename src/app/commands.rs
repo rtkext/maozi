@@ -8,7 +8,9 @@ use glaza_keymap::{ActionId, map_yazi_run_to_action};
 use glaza_platform::{is_archive_path, open_shell_in_terminal, query_zoxide};
 use glaza_preview::{guess_mime_for_path, list_fzf_candidates, read_metadata};
 use glaza_yazi::{Action, Entry, PluginBridgeRequest};
-use glaza_yazi_config::{expand_yazi_command, parse_yazi_shell_run, split_command_args};
+use glaza_yazi_config::{
+    NativeTrashBackend, expand_yazi_command, parse_yazi_shell_run, split_command_args,
+};
 use std::{path::Path, sync::atomic::Ordering};
 
 impl GlazaApp {
@@ -61,11 +63,27 @@ impl GlazaApp {
         }
     }
 
+    /// Resolves the deletion action for `ActionId::Trash` (`native-trash.yazi` when enabled, or Yazi `remove`).
+    pub(crate) fn resolve_trash_action(&self) -> Action {
+        let mode = self.glaza_config.plugins.native_trash;
+        if !mode.is_off()
+            && self.yazi_config.is_plugin_enabled("native-trash")
+            && self.yazi_config.installed_plugin("native-trash").is_some()
+        {
+            Action::Plugin {
+                name: "native-trash".to_owned(),
+                args: mode.plugin_args(),
+            }
+        } else {
+            Action::Remove { permanently: false }
+        }
+    }
+
     /// Invoke an installed Yazi functional plugin (`M:entry`) via `ya exec plugin`.
     pub(crate) fn run_yazi_plugin(
         &mut self,
         name: &str,
-        args: Vec<String>,
+        mut args: Vec<String>,
         ctx: &egui::Context,
     ) {
         if !self.yazi_config.is_plugin_enabled(name) {
@@ -74,6 +92,12 @@ impl GlazaApp {
                 true,
             );
             return;
+        }
+        if name == "native-trash"
+            && args.is_empty()
+            && self.glaza_config.plugins.native_trash == NativeTrashBackend::Finder
+        {
+            args = self.glaza_config.plugins.native_trash.plugin_args();
         }
         let pane_id = self.workspace.active_pane;
         self.dispatch_pane(
@@ -598,14 +622,10 @@ impl GlazaApp {
                 self.workspace.panes[pane_id].visual_anchor = None;
                 let count = self.workspace.affected_targets(pane_id).len();
                 if count > 0 {
+                    let action = self.resolve_trash_action();
                     self.tasks
                         .record(format!("Trash {count} item(s)"), TaskStatus::Done, None);
-                    self.dispatch_pane(
-                        pane_id,
-                        Action::Remove { permanently: false },
-                        HistoryOp::None,
-                        ctx,
-                    );
+                    self.dispatch_pane(pane_id, action, HistoryOp::None, ctx);
                 }
             }
             ActionId::DeletePermanent => {

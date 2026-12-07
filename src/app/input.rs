@@ -770,4 +770,48 @@ mod tests {
         app.start_preview_load(&entries[1], &ctx);
         assert_eq!(app.preview.seq, seq_first);
     }
+
+    #[test]
+    fn native_trash_plugin_routes_gui_trash_action_when_enabled() {
+        use glaza_yazi::Action;
+        let ctx = egui::Context::default();
+        let (root, mut app, _entries) = setup_app_with_files(&ctx);
+        let yazi_dir = root.0.join("yazi");
+
+        // Disabled by default -> standard Yazi remove.
+        assert!(matches!(
+            app.resolve_trash_action(),
+            Action::Remove { permanently: false }
+        ));
+
+        // Install native-trash.yazi into test yazi_dir and switch setting to Auto -> Finder.
+        glaza_yazi_config::install_bundled_plugin_to(&yazi_dir, "native-trash", false).unwrap();
+        app.yazi_base_config = YaziConfig::load_from_dir(&yazi_dir);
+        app.glaza_config.plugins.native_trash = glaza_yazi_config::NativeTrashBackend::Auto;
+        app.yazi_config = app.yazi_base_config.merged_with_glaza(&app.glaza_config);
+        match app.resolve_trash_action() {
+            Action::Plugin { name, args } => {
+                assert_eq!(name, "native-trash");
+                assert!(args.is_empty());
+            }
+            other => panic!("expected native-trash plugin action, got {other:?}"),
+        }
+
+        app.glaza_config.plugins.native_trash = glaza_yazi_config::NativeTrashBackend::Finder;
+        match app.resolve_trash_action() {
+            Action::Plugin { name, args } => {
+                assert_eq!(name, "native-trash");
+                assert_eq!(args, vec!["--", "--backend=finder"]);
+            }
+            other => panic!("expected native-trash Finder plugin action, got {other:?}"),
+        }
+
+        // Disabling native-trash in [plugins].disabled falls back cleanly to Yazi remove.
+        app.glaza_config.plugins.disabled.push("native-trash".to_owned());
+        app.yazi_config = app.yazi_base_config.merged_with_glaza(&app.glaza_config);
+        assert!(matches!(
+            app.resolve_trash_action(),
+            Action::Remove { permanently: false }
+        ));
+    }
 }

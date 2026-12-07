@@ -1,12 +1,12 @@
 use super::{
     ModalCtx,
-    widgets::{tui_bool_row, tui_section_header},
+    widgets::{tui_bool_row, tui_key_label, tui_section_header},
 };
 use crate::ui::{theme_bridge::UiTheme, widgets::draw_pill};
 use eframe::egui::{self, Align, CornerRadius, FontId, Frame, Layout, Margin, RichText, Stroke, Ui};
 use glaza_yazi_config::{
-    discover_bundled_plugins, install_all_bundled_plugins, install_bundled_plugin,
-    is_bundled_plugin_installed_in, split_command_args,
+    NativeTrashBackend, discover_bundled_plugins, install_all_bundled_plugins,
+    install_bundled_plugin, is_bundled_plugin_installed_in, split_command_args,
 };
 
 pub(super) fn draw_plugins_tab(
@@ -66,6 +66,65 @@ pub(super) fn draw_plugins_tab(
         mc.app.glaza_config.plugins.run_spotters = next;
         plugins_changed = true;
     }
+
+    let cur_trash = mc.app.glaza_config.plugins.native_trash;
+    ui.horizontal(|ui| {
+        tui_key_label(ui, "plugins.native_trash", !cur_trash.is_off(), t);
+        for (mode, label, tip) in [
+            (
+                NativeTrashBackend::Off,
+                "Off (Yazi)",
+                "Use Yazi's built-in remove unless a keybinding explicitly invokes native-trash",
+            ),
+            (
+                NativeTrashBackend::Auto,
+                "OS Trash",
+                "Route GUI Trash actions through native-trash.yazi (/usr/bin/trash on macOS, gio trash on Linux)",
+            ),
+            (
+                NativeTrashBackend::Finder,
+                "macOS Finder",
+                "Route GUI Trash actions via Finder AppleScript (preserves Finder Put Back & sound)",
+            ),
+        ] {
+            let active = cur_trash == mode;
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(label)
+                            .monospace()
+                            .size(10.5)
+                            .color(if active { t.accent } else { t.text_dim }),
+                    )
+                    .fill(t.panel_bg)
+                    .stroke(Stroke::new(1.0, if active { t.accent } else { t.border })),
+                )
+                .on_hover_text(tip)
+                .clicked()
+                && !active
+            {
+                mc.app.glaza_config.plugins.native_trash = mode;
+                plugins_changed = true;
+                if !mode.is_off() {
+                    let needs_install = mc
+                        .app
+                        .yazi_base_config
+                        .config_dir
+                        .as_deref()
+                        .is_some_and(|d| !is_bundled_plugin_installed_in(d, "native-trash"));
+                    if needs_install {
+                        match install_bundled_plugin("native-trash", false) {
+                            Ok(_) => {
+                                mc.app.reload_all_configs(mc.ctx);
+                                needs_restart = true;
+                            }
+                            Err(err) => mc.app.show_toast(err, true),
+                        }
+                    }
+                }
+            }
+        }
+    });
 
     ui.horizontal(|ui| {
         draw_pill(
@@ -355,6 +414,12 @@ fn draw_bundled_plugins_section(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme)
         if any_missing && ui.small_button("Install All").clicked() {
             match install_all_bundled_plugins(true) {
                 Ok(reports) => {
+                    if reports.iter().any(|r| r.plugin_name == "native-trash")
+                        && mc.app.glaza_config.plugins.native_trash.is_off()
+                    {
+                        mc.app.glaza_config.plugins.native_trash = NativeTrashBackend::Auto;
+                        mc.app.glaza_config.save_config_toml();
+                    }
                     mc.app.reload_all_configs(mc.ctx);
                     mc.app.restart_yazi_session(mc.ctx);
                     mc.app.show_toast(
@@ -415,6 +480,13 @@ fn draw_bundled_plugins_section(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme)
                             if ui.small_button(btn_lbl).clicked() {
                                 match install_bundled_plugin(&plug.name, true) {
                                     Ok(rep) => {
+                                        if rep.plugin_name == "native-trash"
+                                            && mc.app.glaza_config.plugins.native_trash.is_off()
+                                        {
+                                            mc.app.glaza_config.plugins.native_trash =
+                                                NativeTrashBackend::Auto;
+                                            mc.app.glaza_config.save_config_toml();
+                                        }
                                         mc.app.reload_all_configs(mc.ctx);
                                         mc.app.restart_yazi_session(mc.ctx);
                                         let mut notes = Vec::new();
