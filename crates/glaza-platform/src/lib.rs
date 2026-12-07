@@ -7,6 +7,7 @@ pub mod fs_meta;
 pub mod launch;
 pub mod macos_apps;
 pub mod media;
+pub mod office;
 pub mod quicklook;
 pub mod shell;
 
@@ -32,6 +33,10 @@ pub use media::{
     is_disk_image_path, is_image_metadata_path, is_svg_path, is_video_path,
     parse_svg_dimensions_str, read_disk_image_metadata_rows, read_image_metadata_rows,
     read_svg_metadata_rows, read_video_probe, render_svg_to_png_bytes, video_mime,
+};
+pub use office::{
+    OfficePreviewContent, extract_office_preview, is_office_path, office_format_label,
+    read_office_metadata_rows,
 };
 pub use quicklook::{QuickLookHandle, toggle_quick_look};
 pub use shell::{describe_file_with_tool, query_zoxide, run_shell_command};
