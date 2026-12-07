@@ -65,6 +65,12 @@ pub(crate) enum AppEvent {
         fallback_bytes: u64,
         result: Box<Result<PreviewData, String>>,
     },
+    QuickLookPdfPageLoaded {
+        seq: u64,
+        path: String,
+        page: usize,
+        result: Box<Result<PreviewData, String>>,
+    },
     Toast {
         text: String,
         is_error: bool,

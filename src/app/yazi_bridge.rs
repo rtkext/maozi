@@ -8,7 +8,7 @@ use glaza_platform::{
     toggle_quick_look,
 };
 use glaza_preview::{
-    PreviewData, PreviewLimits, read_pdf_page_with_limits, read_preview_with_limits,
+    PreviewData, PreviewLimits, read_pdf_page_from_source, read_preview_with_limits,
 };
 use glaza_yazi::{Action, Client, Entry, Snapshot, find_paste_conflicts};
 use glaza_yazi_config::expand_yazi_command;
@@ -903,14 +903,6 @@ impl GlazaApp {
                 tex_height,
                 total_bytes,
                 ..
-            }
-            | PreviewData::Pdf {
-                orig_width,
-                orig_height,
-                tex_width,
-                tex_height,
-                total_bytes,
-                ..
             } => {
                 if *total_bytes > limits.max_image_bytes
                     && matches!(data, PreviewData::Image { .. })
@@ -922,6 +914,11 @@ impl GlazaApp {
                 // Reusable without reload when already at native pixels or at Quick Look resolution.
                 orig_max <= tex_max || tex_max >= limits.max_image_dim as usize
             }
+            PreviewData::Pdf {
+                tex_width,
+                tex_height,
+                ..
+            } => (*tex_width).max(*tex_height) >= limits.max_pdf_dim as usize,
             PreviewData::Text {
                 truncated: true,
                 total_bytes,
@@ -1001,34 +998,45 @@ impl GlazaApp {
         self.modal = Some(ModalState::QuickLook(Box::new(ql)));
     }
 
-    /// Loads `target_page` (1-based) of an open PDF Quick Look modal without flashing blank.
-    pub(crate) fn load_quick_look_pdf_page(
+    /// Queues an asynchronous high-DPI render for 1-based `target_page` without cancelling
+    /// sibling visible pages of the currently open PDF document.
+    pub(crate) fn request_quick_look_pdf_page(
         &mut self,
         ql: &mut QuickLookState,
         target_page: usize,
         ctx: &egui::Context,
     ) {
-        self.ql_seq = self.ql_seq.wrapping_add(1);
-        let seq = self.ql_seq;
-        self.latest_ql_seq.store(seq, Ordering::Relaxed);
-        ql.seq = seq;
-
+        if ql.pdf_pages.contains_key(&target_page) || !ql.pdf_pending.insert(target_page) {
+            return;
+        }
+        let seq = ql.seq;
         let max_mb = self.glaza_config.ui.effective_quicklook_max_mb();
         let limits = PreviewLimits::for_quicklook(max_mb);
         let path = ql.path.clone();
-        let fallback_bytes = ql.total_bytes;
+        let source_pdf_bytes = match ql.data.as_ref() {
+            PreviewData::Pdf {
+                source_pdf_bytes, ..
+            } => source_pdf_bytes.clone(),
+            _ => None,
+        };
         let tx = self.tx.clone();
         let ctx_clone = ctx.clone();
         let latest_ql = self.latest_ql_seq.clone();
         self.runtime.spawn(async move {
-            let res =
-                read_pdf_page_with_limits(&path, target_page, seq, Some(latest_ql), limits)
-                    .await
-                    .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(AppEvent::QuickLookLoaded {
+            let res = read_pdf_page_from_source(
+                &path,
+                source_pdf_bytes,
+                target_page,
+                seq,
+                Some(latest_ql),
+                limits,
+            )
+            .await
+            .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(AppEvent::QuickLookPdfPageLoaded {
                 seq,
                 path,
-                fallback_bytes,
+                page: target_page,
                 result: Box::new(res),
             });
             ctx_clone.request_repaint();

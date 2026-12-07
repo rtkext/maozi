@@ -9,7 +9,7 @@ use crate::{
 };
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea,
-    Sense, Stroke, Ui, Vec2,
+    Sense, Stroke, Ui, Vec2, scroll_area::ScrollBarVisibility,
 };
 use glaza_preview::{PreviewData, format_hex_dump_text};
 use std::time::Instant;
@@ -211,6 +211,10 @@ pub(super) fn draw_quick_look(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &mut Quick
                 draw_quick_look_text_editor(ui, ql, &t);
                 return;
             }
+            if matches!(ql.data.as_ref(), PreviewData::Pdf { .. }) {
+                draw_quick_look_pdf(mc, ui, ql, &t);
+                return;
+            }
             if let Some((orig_w, orig_h)) = ql.data.raster_dimensions() {
                 draw_quick_look_image(ui, ql, orig_w, orig_h, &t);
                 return;
@@ -309,56 +313,130 @@ fn draw_quick_look_header(
                         }
                     }
 
-                    if let Some((orig_width, orig_height)) = ql.data.raster_dimensions() {
-                        if let PreviewData::Pdf {
-                            page, page_count, ..
-                        } = ql.data.as_ref()
-                        {
-                            if *page_count > 1 {
-                                let has_next_p = *page < *page_count;
-                                let has_prev_p = *page > 1;
-                                if ui
-                                    .add_enabled(
-                                        has_next_p,
-                                        egui::Button::new(
-                                            RichText::new("Pg >")
-                                                .monospace()
-                                                .size(11.0)
-                                                .color(if has_next_p { t.text } else { t.text_muted }),
-                                        )
-                                        .frame(false),
+                    if let PreviewData::Pdf {
+                        page_count,
+                        orig_width,
+                        orig_height,
+                        ..
+                    } = ql.data.as_ref()
+                    {
+                        let total_pages = (*page_count).max(1);
+                        let cur_page = ql.pdf_current_page.clamp(1, total_pages);
+                        if total_pages > 1 {
+                            let has_next_p = cur_page < total_pages;
+                            let has_prev_p = cur_page > 1;
+                            if ui
+                                .add_enabled(
+                                    has_next_p,
+                                    egui::Button::new(
+                                        RichText::new("Pg >")
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(if has_next_p { t.text } else { t.text_muted }),
                                     )
-                                    .on_hover_text("Next PDF page (PageDown / ])")
-                                    .clicked()
-                                {
-                                    pdf_page_target = Some(*page + 1);
-                                }
-                                draw_pill(
-                                    ui,
-                                    &format!("p.{page}/{page_count}"),
-                                    t.elevated_bg,
-                                    t.cyan,
-                                );
-                                if ui
-                                    .add_enabled(
-                                        has_prev_p,
-                                        egui::Button::new(
-                                            RichText::new("< Pg")
-                                                .monospace()
-                                                .size(11.0)
-                                                .color(if has_prev_p { t.text } else { t.text_muted }),
-                                        )
-                                        .frame(false),
-                                    )
-                                    .on_hover_text("Previous PDF page (PageUp / [)")
-                                    .clicked()
-                                {
-                                    pdf_page_target = Some(*page - 1);
-                                }
-                            } else {
-                                draw_pill(ui, "PDF · 1p", t.elevated_bg, t.cyan);
+                                    .frame(false),
+                                )
+                                .on_hover_text("Next page (PageDown / ])")
+                                .clicked()
+                            {
+                                pdf_page_target = Some(cur_page + 1);
                             }
+                            draw_pill(
+                                ui,
+                                &format!("p.{cur_page}/{total_pages}"),
+                                t.elevated_bg,
+                                t.cyan,
+                            );
+                            if ui
+                                .add_enabled(
+                                    has_prev_p,
+                                    egui::Button::new(
+                                        RichText::new("< Pg")
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(if has_prev_p { t.text } else { t.text_muted }),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text("Previous page (PageUp / [)")
+                                .clicked()
+                            {
+                                pdf_page_target = Some(cur_page - 1);
+                            }
+                        } else {
+                            draw_pill(ui, "1p", t.elevated_bg, t.cyan);
                         }
+
+                        let pct = (ql.pdf_zoom_factor * 100.0).round().max(1.0) as usize;
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(format!("{pct}%"))
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(t.text_dim),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text(format!(
+                                "{orig_width}×{orig_height} pt — Click for Fit Width"
+                            ))
+                            .clicked()
+                        {
+                            ql.pdf_reset_fit_width();
+                        }
+
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("+").monospace().size(13.0).color(t.text),
+                                )
+                                .fill(t.elevated_bg)
+                                .stroke(Stroke::new(1.0, t.border))
+                                .corner_radius(CornerRadius::same(4)),
+                            )
+                            .on_hover_text("Zoom in (+)")
+                            .clicked()
+                        {
+                            ql.pdf_step_zoom_in();
+                        }
+
+                        let fit_active = ql.pdf_fit_width && (ql.pdf_zoom_factor - 1.0).abs() < 0.01;
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Fit").monospace().size(11.5).color(
+                                        if fit_active { t.accent } else { t.text },
+                                    ),
+                                )
+                                .fill(t.elevated_bg)
+                                .stroke(Stroke::new(
+                                    1.0,
+                                    if fit_active { t.accent } else { t.border },
+                                ))
+                                .corner_radius(CornerRadius::same(4)),
+                            )
+                            .on_hover_text("Fit page width (0)")
+                            .clicked()
+                        {
+                            ql.pdf_reset_fit_width();
+                        }
+
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("-").monospace().size(13.0).color(t.text),
+                                )
+                                .fill(t.elevated_bg)
+                                .stroke(Stroke::new(1.0, t.border))
+                                .corner_radius(CornerRadius::same(4)),
+                            )
+                            .on_hover_text("Zoom out (-)")
+                            .clicked()
+                        {
+                            ql.pdf_step_zoom_out();
+                        }
+                    } else if let Some((orig_width, orig_height)) = ql.data.raster_dimensions() {
                         if let PreviewData::Video {
                             duration_text,
                             codec,
@@ -534,7 +612,8 @@ fn draw_quick_look_header(
         mc.app.save_quick_look(ql, mc.ctx);
     }
     if let Some(target_page) = pdf_page_target {
-        mc.app.load_quick_look_pdf_page(ql, target_page, mc.ctx);
+        ql.pdf_current_page = target_page;
+        ql.pdf_scroll_to_page = Some(target_page);
     } else if step_delta != 0 {
         mc.app.step_quick_look(ql, step_delta, mc.ctx);
     }
@@ -572,6 +651,144 @@ fn draw_quick_look_text_editor(
                     .layouter(&mut layouter),
             );
         });
+}
+
+/// Renders a continuous, crisp multi-page vertical PDF/document reader inside Quick Look.
+fn draw_quick_look_pdf(
+    mc: &mut ModalCtx<'_>,
+    ui: &mut Ui,
+    ql: &mut QuickLookState,
+    t: &crate::ui::theme_bridge::UiTheme,
+) {
+    let PreviewData::Pdf {
+        page_count,
+        page_sizes,
+        orig_width,
+        orig_height,
+        ..
+    } = ql.data.as_ref()
+    else {
+        return;
+    };
+    let page_count = (*page_count).max(1);
+    let page_sizes = page_sizes.clone();
+    let fallback_dims = (*orig_width, *orig_height);
+
+    let avail = ui.available_size();
+    if ui.rect_contains_pointer(ui.max_rect()) {
+        let scroll_y = ui.input(|i| {
+            if i.modifiers.command || i.modifiers.ctrl {
+                i.smooth_scroll_delta.y
+            } else {
+                0.0
+            }
+        });
+        if scroll_y.abs() > 0.5 {
+            ql.pdf_fit_width = false;
+            ql.pdf_zoom_factor = (ql.pdf_zoom_factor * (1.0 + scroll_y * 0.0025)).clamp(0.35, 3.0);
+        }
+    }
+
+    let fit_width = (avail.x - 32.0).clamp(260.0, 1400.0);
+    let ref_w = page_sizes
+        .first()
+        .map(|&(w, _)| w as usize)
+        .unwrap_or(fallback_dims.0)
+        .max(1) as f32;
+    let jump_to = ql.pdf_scroll_to_page.take();
+    let mut best_page = ql.pdf_current_page.clamp(1, page_count);
+    let mut best_dist = f32::INFINITY;
+    let mut missing_pages: Vec<(bool, usize)> = Vec::new();
+
+    ScrollArea::both()
+        .id_salt("ql_pdf_scroll")
+        .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let viewport_rect = ui.clip_rect();
+            let prefetch_rect = viewport_rect.expand(avail.y.max(400.0) * 0.9);
+            let viewport_center_y = viewport_rect.center().y;
+
+            ui.set_min_width((avail.x - 16.0).max(1.0));
+            ui.vertical_centered(|ui| {
+                ui.add_space(6.0);
+                for p_idx in 0..page_count {
+                    let p_num = p_idx + 1;
+                    let (pw, ph) = page_sizes
+                        .get(p_idx)
+                        .map(|&(w, h)| (w as usize, h as usize))
+                        .unwrap_or(fallback_dims);
+                    let pw = pw.max(1) as f32;
+                    let ph = ph.max(1) as f32;
+                    let page_w = (fit_width * (pw / ref_w).clamp(0.5, 1.8) * ql.pdf_zoom_factor)
+                        .clamp(180.0, 4200.0);
+                    let page_h = (page_w * (ph / pw)).max(40.0);
+
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(page_w, page_h), Sense::hover());
+                    if jump_to == Some(p_num) {
+                        ui.scroll_to_rect(rect, Some(Align::TOP));
+                    }
+                    if jump_to.is_none() {
+                        let dist = if viewport_center_y >= rect.top() && viewport_center_y <= rect.bottom()
+                        {
+                            0.0
+                        } else {
+                            (rect.center().y - viewport_center_y).abs()
+                        };
+                        if dist < best_dist {
+                            best_dist = dist;
+                            best_page = p_num;
+                        }
+                    }
+
+                    if rect.intersects(prefetch_rect) {
+                        if rect.intersects(viewport_rect.expand(48.0)) {
+                            ui.painter().rect_filled(
+                                rect,
+                                CornerRadius::same(3),
+                                Color32::from_rgb(252, 252, 253),
+                            );
+                            if let Some(tex) = ql.pdf_pages.get(&p_num) {
+                                egui::Image::new((tex.id(), rect.size()))
+                                    .corner_radius(CornerRadius::same(2))
+                                    .paint_at(ui, rect);
+                            } else {
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    format!("Page {p_num} / {page_count}"),
+                                    FontId::monospace(13.0),
+                                    Color32::from_gray(115),
+                                );
+                            }
+                            ui.painter().rect_stroke(
+                                rect,
+                                CornerRadius::same(3),
+                                Stroke::new(1.0, t.border_strong),
+                                egui::StrokeKind::Outside,
+                            );
+                        }
+                        if !ql.pdf_pages.contains_key(&p_num) && !ql.pdf_pending.contains(&p_num) {
+                            missing_pages.push((!rect.intersects(viewport_rect), p_num));
+                        }
+                    }
+                    ui.add_space(12.0);
+                }
+            });
+        });
+
+    if jump_to.is_none() {
+        ql.pdf_current_page = best_page;
+    }
+    missing_pages.sort_by_key(|&(is_prefetch, p)| (is_prefetch, p));
+    let mut available_slots = 4usize.saturating_sub(ql.pdf_pending.len());
+    for (_, p_num) in missing_pages {
+        if available_slots == 0 {
+            break;
+        }
+        mc.app.request_quick_look_pdf_page(ql, p_num, mc.ctx);
+        available_slots -= 1;
+    }
 }
 
 fn draw_quick_look_image(
@@ -702,6 +919,7 @@ fn draw_quick_look_readonly(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &QuickLookSt
     let t = mc.theme;
     ScrollArea::both()
         .id_salt("ql_ro_scroll")
+        .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
         .auto_shrink([false, false])
         .show(ui, |ui| match ql.data.as_ref() {
             PreviewData::Text {
@@ -793,15 +1011,15 @@ fn draw_quick_look_readonly(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &QuickLookSt
                     }
                 });
                 ui.add_space(6.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(content.as_str())
-                            .monospace()
-                            .size(12.5)
-                            .color(t.text),
-                    )
-                    .selectable(true),
-                );
+                let is_tabular = matches!(format.as_str(), "XLSX" | "ODS");
+                let label = egui::Label::new(
+                    RichText::new(content.as_str())
+                        .monospace()
+                        .size(12.5)
+                        .color(t.text),
+                )
+                .selectable(true);
+                ui.add(if is_tabular { label } else { label.wrap() });
             }
             PreviewData::Image { .. }
             | PreviewData::Video { .. }

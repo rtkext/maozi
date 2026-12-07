@@ -293,6 +293,29 @@ impl GlazaApp {
                         }
                     }
                 }
+                AppEvent::QuickLookPdfPageLoaded {
+                    seq,
+                    path,
+                    page,
+                    result,
+                } => {
+                    if let Some(ModalState::QuickLook(ql)) = &mut self.modal
+                        && ql.seq == seq
+                        && ql.path == path
+                    {
+                        ql.pdf_pending.remove(&page);
+                        if let Ok(mut data) = *result
+                            && !matches!(data, PreviewData::Cancelled)
+                        {
+                            let texture_id = format!("ql_pdf:{path}:{page}:{seq}");
+                            if let (Some(tex), _) =
+                                upload_image_texture(ctx, &mut data, &texture_id)
+                            {
+                                ql.insert_pdf_page_texture(page, tex);
+                            }
+                        }
+                    }
+                }
                 AppEvent::Toast { text, is_error } => {
                     self.show_toast(text, is_error);
                 }

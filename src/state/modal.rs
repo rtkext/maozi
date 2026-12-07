@@ -3,7 +3,12 @@ use glaza_keymap::ActionId;
 use glaza_preview::{FileMetadata, PreviewData, SearchResult};
 use glaza_yazi::Entry;
 use glaza_yazi_config::OpenerRule;
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Instant,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SearchMode {
@@ -104,6 +109,12 @@ pub(crate) struct QuickLookState {
     pub confirm_discard: bool,
     pub zoom: QuickLookZoom,
     pub loading: bool,
+    pub pdf_pages: BTreeMap<usize, TextureHandle>,
+    pub pdf_pending: HashSet<usize>,
+    pub pdf_current_page: usize,
+    pub pdf_scroll_to_page: Option<usize>,
+    pub pdf_fit_width: bool,
+    pub pdf_zoom_factor: f32,
 }
 
 impl QuickLookState {
@@ -129,6 +140,12 @@ impl QuickLookState {
             confirm_discard: false,
             zoom: QuickLookZoom::default(),
             loading: true,
+            pdf_pages: BTreeMap::new(),
+            pdf_pending: HashSet::new(),
+            pdf_current_page: 1,
+            pdf_scroll_to_page: None,
+            pdf_fit_width: true,
+            pdf_zoom_factor: 1.0,
         }
     }
 
@@ -184,15 +201,63 @@ impl QuickLookState {
                 self.text_buffer = None;
             }
         }
-        self.texture = texture;
+        self.texture = texture.clone();
         self.data = data;
         self.save_error = None;
         self.save_flash_until = None;
         self.confirm_discard = false;
         if reset_zoom {
             self.zoom = QuickLookZoom::default();
+            self.pdf_pages.clear();
+            self.pdf_pending.clear();
+            self.pdf_current_page = 1;
+            self.pdf_scroll_to_page = None;
+            self.pdf_fit_width = true;
+            self.pdf_zoom_factor = 1.0;
+        }
+        if let PreviewData::Pdf { page, .. } = self.data.as_ref()
+            && let Some(tex) = texture
+        {
+            self.insert_pdf_page_texture(*page, tex);
         }
         self.loading = false;
+    }
+
+    pub(crate) const MAX_PDF_CACHED_PAGES: usize = 12;
+
+    /// Inserts a rendered PDF page texture and evicts the page farthest from `pdf_current_page`.
+    pub(crate) fn insert_pdf_page_texture(&mut self, page: usize, texture: TextureHandle) {
+        self.pdf_pages.insert(page, texture);
+        while self.pdf_pages.len() > Self::MAX_PDF_CACHED_PAGES {
+            let anchor = self.pdf_current_page;
+            let Some(&evict_page) = self
+                .pdf_pages
+                .keys()
+                .filter(|&&p| p != page)
+                .max_by_key(|&&p| (p.abs_diff(anchor), p))
+            else {
+                break;
+            };
+            self.pdf_pages.remove(&evict_page);
+        }
+    }
+
+    /// Zooms the continuous PDF reader in by 25%.
+    pub(crate) fn pdf_step_zoom_in(&mut self) {
+        self.pdf_fit_width = false;
+        self.pdf_zoom_factor = (self.pdf_zoom_factor * 1.25).clamp(0.35, 3.0);
+    }
+
+    /// Zooms the continuous PDF reader out by 25%.
+    pub(crate) fn pdf_step_zoom_out(&mut self) {
+        self.pdf_fit_width = false;
+        self.pdf_zoom_factor = (self.pdf_zoom_factor / 1.25).clamp(0.35, 3.0);
+    }
+
+    /// Resets the continuous PDF reader back to fit-width (`100%`).
+    pub(crate) fn pdf_reset_fit_width(&mut self) {
+        self.pdf_fit_width = true;
+        self.pdf_zoom_factor = 1.0;
     }
 
     pub(crate) fn is_dirty(&self) -> bool {

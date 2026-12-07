@@ -80,9 +80,43 @@ impl GlazaApp {
                         continue;
                     }
                     let mut stepped: isize = 0;
-                    let mut pdf_target_page: Option<usize> = None;
                     if let Some(ModalState::QuickLook(ql)) = &mut self.modal {
-                        if ql.data.raster_dimensions().is_some() {
+                        let mut handled_pdf_key = false;
+                        if let glaza_preview::PreviewData::Pdf { page_count, .. } = ql.data.as_ref()
+                        {
+                            let total_pages = (*page_count).max(1);
+                            match combo.as_str() {
+                                "+" | "=" | "Cmd+=" | "Ctrl+=" => {
+                                    ql.pdf_step_zoom_in();
+                                    handled_pdf_key = true;
+                                }
+                                "-" | "Cmd+-" | "Ctrl+-" => {
+                                    ql.pdf_step_zoom_out();
+                                    handled_pdf_key = true;
+                                }
+                                "0" | "Cmd+0" | "Ctrl+0" | "1" | "Cmd+1" | "Ctrl+1" => {
+                                    ql.pdf_reset_fit_width();
+                                    handled_pdf_key = true;
+                                }
+                                "PageDown" | "]" if total_pages > 1 => {
+                                    let target = (ql.pdf_current_page + 1).min(total_pages);
+                                    if target != ql.pdf_current_page {
+                                        ql.pdf_current_page = target;
+                                        ql.pdf_scroll_to_page = Some(target);
+                                    }
+                                    handled_pdf_key = true;
+                                }
+                                "PageUp" | "[" if total_pages > 1 => {
+                                    let target = ql.pdf_current_page.saturating_sub(1).max(1);
+                                    if target != ql.pdf_current_page {
+                                        ql.pdf_current_page = target;
+                                        ql.pdf_scroll_to_page = Some(target);
+                                    }
+                                    handled_pdf_key = true;
+                                }
+                                _ => {}
+                            }
+                        } else if ql.data.raster_dimensions().is_some() {
                             match combo.as_str() {
                                 "+" | "=" | "Cmd+=" | "Ctrl+=" => ql.zoom.step_in(),
                                 "-" | "Cmd+-" | "Ctrl+-" => ql.zoom.step_out(),
@@ -91,31 +125,11 @@ impl GlazaApp {
                                 _ => {}
                             }
                         }
-                        if let glaza_preview::PreviewData::Pdf {
-                            page, page_count, ..
-                        } = ql.data.as_ref()
-                            && *page_count > 1
-                        {
-                            match combo.as_str() {
-                                "PageDown" | "]" if *page < *page_count => {
-                                    pdf_target_page = Some(*page + 1);
-                                }
-                                "PageUp" | "[" if *page > 1 => {
-                                    pdf_target_page = Some(*page - 1);
-                                }
-                                _ => {}
-                            }
-                        }
-                        if pdf_target_page.is_none() {
+                        if !handled_pdf_key {
                             stepped = quick_look_step_for_combo(&combo);
                         }
                     }
-                    if let Some(target_page) = pdf_target_page
-                        && let Some(ModalState::QuickLook(mut ql)) = self.modal.take()
-                    {
-                        self.load_quick_look_pdf_page(&mut ql, target_page, ctx);
-                        self.modal = Some(ModalState::QuickLook(ql));
-                    } else if stepped != 0
+                    if stepped != 0
                         && let Some(ModalState::QuickLook(mut ql)) = self.modal.take()
                     {
                         self.step_quick_look(&mut ql, stepped, ctx);
@@ -836,5 +850,103 @@ mod tests {
             app.resolve_trash_action(),
             Action::Remove { permanently: false }
         ));
+    }
+
+    #[test]
+    fn quick_look_pdf_scroll_cache_and_file_navigation_work_together() {
+        use glaza_preview::PreviewData;
+        let ctx = egui::Context::default();
+        let (_root, mut app, entries) = setup_app_with_files(&ctx);
+
+        app.open_quick_look_for_entry(&entries[0], &ctx);
+        let ql_seq = match &app.modal {
+            Some(ModalState::QuickLook(ql)) => ql.seq,
+            _ => panic!("expected QuickLook modal"),
+        };
+
+        let make_pdf_page = |page: usize| PreviewData::Pdf {
+            page,
+            page_count: 15,
+            page_sizes: vec![(595, 842); 15],
+            source_pdf_bytes: None,
+            orig_width: 595,
+            orig_height: 842,
+            tex_width: 2,
+            tex_height: 2,
+            rgba: vec![255; 16],
+            total_bytes: entries[0].size,
+        };
+
+        let _ = app.tx.send(crate::state::AppEvent::QuickLookLoaded {
+            seq: ql_seq,
+            path: entries[0].path.clone(),
+            fallback_bytes: entries[0].size,
+            result: Box::new(Ok(make_pdf_page(1))),
+        });
+        app.poll_events(&ctx);
+
+        // Stale seq PDF page event is dropped cleanly.
+        let _ = app.tx.send(crate::state::AppEvent::QuickLookPdfPageLoaded {
+            seq: ql_seq.saturating_sub(1),
+            path: entries[0].path.clone(),
+            page: 2,
+            result: Box::new(Ok(make_pdf_page(2))),
+        });
+        app.poll_events(&ctx);
+        if let Some(ModalState::QuickLook(ql)) = &app.modal {
+            assert!(!ql.pdf_pages.contains_key(&2));
+        }
+
+        // Valid page loads populate the per-page texture cache and bound it at MAX_PDF_CACHED_PAGES.
+        for p in 2..=15 {
+            let _ = app.tx.send(crate::state::AppEvent::QuickLookPdfPageLoaded {
+                seq: ql_seq,
+                path: entries[0].path.clone(),
+                page: p,
+                result: Box::new(Ok(make_pdf_page(p))),
+            });
+        }
+        app.poll_events(&ctx);
+        if let Some(ModalState::QuickLook(ql)) = &app.modal {
+            assert_eq!(
+                ql.pdf_pages.len(),
+                crate::state::QuickLookState::MAX_PDF_CACHED_PAGES
+            );
+            assert!(ql.pdf_pages.contains_key(&15));
+            assert!(ql.pdf_pages.contains_key(&1));
+            assert!(!ql.pdf_pages.contains_key(&14));
+            assert_eq!(ql.pdf_current_page, 1);
+        } else {
+            panic!("expected QuickLook modal");
+        }
+
+        // PageDown / ] / + / - / 0 control PDF scrolling and zoom while keeping alpha.txt open.
+        dispatch_key(&mut app, &ctx, vec![key_event(Key::PageDown, Modifiers::NONE)]);
+        if let Some(ModalState::QuickLook(ql)) = &app.modal {
+            assert_eq!(ql.path, entries[0].path);
+            assert_eq!(ql.pdf_current_page, 2);
+            assert_eq!(ql.pdf_scroll_to_page, Some(2));
+        }
+        dispatch_key(&mut app, &ctx, vec![Event::Text("+".into())]);
+        if let Some(ModalState::QuickLook(ql)) = &app.modal {
+            assert!(!ql.pdf_fit_width);
+            assert!(ql.pdf_zoom_factor > 1.2);
+        }
+        dispatch_key(&mut app, &ctx, vec![Event::Text("0".into())]);
+        if let Some(ModalState::QuickLook(ql)) = &app.modal {
+            assert!(ql.pdf_fit_width);
+            assert!((ql.pdf_zoom_factor - 1.0).abs() < f32::EPSILON);
+        }
+
+        // ArrowRight still steps Quick Look to the next file and resets PDF cache state.
+        dispatch_key(&mut app, &ctx, vec![key_event(Key::ArrowRight, Modifiers::NONE)]);
+        match &app.modal {
+            Some(ModalState::QuickLook(ql)) => {
+                assert_eq!(ql.path, entries[1].path);
+                assert!(ql.pdf_pages.is_empty());
+                assert_eq!(ql.pdf_current_page, 1);
+            }
+            _ => panic!("expected QuickLook modal"),
+        }
     }
 }
