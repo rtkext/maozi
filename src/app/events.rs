@@ -417,6 +417,7 @@ fn upload_image_texture(
     match data {
         PreviewData::Text { content, .. } => (None, content.len()),
         PreviewData::Plugin { lines, .. } => (None, lines.iter().map(|l| l.len() + 1).sum()),
+        PreviewData::Binary { bytes, .. } => (None, bytes.len() + 512),
         _ => (None, 4096),
     }
 }

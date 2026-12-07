@@ -8,6 +8,7 @@ pub mod model;
 pub mod search;
 pub mod sha256;
 
+pub use handlers::binary::format_hex_dump_text;
 pub use highlight::{
     HighlightedSpan, LineHighlight, TokenKind, detect_language, highlight_line,
 };
@@ -100,9 +101,17 @@ mod tests {
             .await
             .unwrap()
         {
-            PreviewData::Binary { total_bytes, .. } => assert_eq!(total_bytes, 5),
+            PreviewData::Binary {
+                total_bytes, bytes, ..
+            } => {
+                assert_eq!(total_bytes, 5);
+                assert_eq!(bytes, vec![0, 1, 2, 3, 255]);
+            }
             other => panic!("expected binary preview, got {other:?}"),
         }
+        let hex = crate::format_hex_dump_text(&[0x00, 0x00, 0x42, 0x75, 0x64, 0x31, 0x00]);
+        assert!(hex.starts_with("00000000   00 00 42 75 64 31 00"));
+        assert!(hex.trim_end().ends_with("..Bud1."));
 
         let meta = read_metadata(txt.to_str().unwrap(), Some("-rw-r--r--")).unwrap();
         assert_eq!(meta.kind, "rs");

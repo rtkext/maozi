@@ -878,8 +878,14 @@ impl GlazaApp {
             .is_some_and(|s| s.pref.show_hidden);
 
         let cache_exact_usable = |data: &PreviewData| match data {
-            // Do not reuse a Binary fallback from the 24 MB side pane when Quick Look allows larger files.
-            PreviewData::Binary { total_bytes, .. } => *total_bytes > limits.max_image_bytes,
+            // Do not reuse a Binary fallback from the 24 MB side pane when Quick Look allows larger files,
+            // and reload binary hex dumps when Quick Look allows more prefix bytes than the side pane.
+            PreviewData::Binary {
+                total_bytes, bytes, ..
+            } => {
+                *total_bytes > limits.max_image_bytes
+                    && bytes.len() >= (*total_bytes as usize).min(limits.max_hex_bytes)
+            }
             PreviewData::Image {
                 orig_width,
                 orig_height,

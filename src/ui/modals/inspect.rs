@@ -4,14 +4,14 @@ use crate::{
     ui::{
         format::format_size,
         theme_bridge::build_multiline_highlight_job,
-        widgets::{draw_pill, meta_row},
+        widgets::{draw_hex_dump, draw_pill, meta_row},
     },
 };
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea,
     Sense, Stroke, Ui, Vec2,
 };
-use glaza_preview::PreviewData;
+use glaza_preview::{PreviewData, format_hex_dump_text};
 use std::time::Instant;
 
 /// Renders the file metadata inspection modal (`Tab`).
@@ -213,6 +213,17 @@ pub(super) fn draw_quick_look(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &mut Quick
             }
             if let Some((orig_w, orig_h)) = ql.data.raster_dimensions() {
                 draw_quick_look_image(ui, ql, orig_w, orig_h, &t);
+                return;
+            }
+            if let PreviewData::Binary {
+                path,
+                description,
+                mime,
+                total_bytes,
+                bytes,
+            } = ql.data.as_ref()
+            {
+                draw_quick_look_binary(mc, ui, path, description, mime, *total_bytes, bytes);
                 return;
             }
             draw_quick_look_readonly(mc, ui, ql);
@@ -591,6 +602,50 @@ fn draw_quick_look_image(
         });
 }
 
+fn draw_quick_look_binary(
+    mc: &mut ModalCtx<'_>,
+    ui: &mut Ui,
+    path: &str,
+    description: &str,
+    mime: &str,
+    total_bytes: u64,
+    bytes: &[u8],
+) {
+    let t = mc.theme;
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!(
+                "{description} · {mime} · {}",
+                format_size(total_bytes)
+            ))
+            .monospace()
+            .size(11.5)
+            .color(t.text_dim),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if !bytes.is_empty() && ui.small_button("Copy Hex").clicked() {
+                mc.ctx.copy_text(format_hex_dump_text(bytes));
+                mc.app.show_toast("Copied hex dump", false);
+            }
+            if ui.small_button("Open With…").clicked()
+                && let Some(entry) = mc
+                    .app
+                    .workspace
+                    .active_pane()
+                    .visible_entries()
+                    .into_iter()
+                    .find(|(_, e)| e.path == path)
+                    .map(|(_, e)| e.clone())
+            {
+                *mc.close_win = true;
+                *mc.open_with_entry = Some(entry);
+            }
+        });
+    });
+    ui.add_space(6.0);
+    draw_hex_dump(ui, "ql_binary_hex_scroll", bytes, total_bytes, 12.0, t);
+}
+
 fn draw_quick_look_readonly(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &QuickLookState) {
     let t = mc.theme;
     ScrollArea::both()
@@ -616,35 +671,7 @@ fn draw_quick_look_readonly(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &QuickLookSt
                 let job = build_multiline_highlight_job(content, language, &font, &t.syntax);
                 ui.label(job);
             }
-            PreviewData::Binary {
-                path,
-                description,
-                mime,
-                total_bytes,
-            } => {
-                ui.label(
-                    RichText::new(format!(
-                        "{description}\n{mime}\n{}",
-                        format_size(*total_bytes)
-                    ))
-                    .monospace()
-                    .color(t.text_dim),
-                );
-                ui.add_space(8.0);
-                if ui.button("Open With…").clicked()
-                    && let Some(entry) = mc
-                        .app
-                        .workspace
-                        .active_pane()
-                        .visible_entries()
-                        .into_iter()
-                        .find(|(_, e)| e.path == *path)
-                        .map(|(_, e)| e.clone())
-                {
-                    *mc.close_win = true;
-                    *mc.open_with_entry = Some(entry);
-                }
-            }
+            PreviewData::Binary { .. } => {}
             PreviewData::Empty { message } => {
                 ui.label(RichText::new(message.as_str()).monospace().color(t.text_dim));
             }

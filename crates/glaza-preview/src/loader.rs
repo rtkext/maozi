@@ -143,5 +143,5 @@ pub async fn read_preview_with_limits(
         return Ok(text_preview);
     }
 
-    handlers::binary::read_binary_metadata(path, path_str, total_bytes).await
+    handlers::binary::read_binary_preview(path, path_str, total_bytes, limits.max_hex_bytes).await
 }

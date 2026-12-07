@@ -10,6 +10,10 @@ pub const MAX_IMAGE_BYTES: u64 = 24 * 1024 * 1024;
 pub const MAX_PREVIEW_IMAGE_DIM: u32 = 640;
 /// Maximum width or height (in pixels) for Quick Look modal images.
 pub const MAX_QUICKLOOK_IMAGE_DIM: u32 = 1280;
+/// Maximum prefix bytes read for side-pane binary hex dump previews (8 KiB = 512 rows).
+pub const MAX_PREVIEW_HEX_BYTES: usize = 8 * 1024;
+/// Maximum prefix bytes read for Quick Look modal hex dumps (32 KiB = 2048 rows).
+pub const MAX_QUICKLOOK_HEX_BYTES: usize = 32 * 1024;
 /// Maximum file size (in bytes) hashed for metadata checksums.
 pub const MAX_CHECKSUM_BYTES: u64 = 32 * 1024 * 1024;
 /// Maximum number of entries returned in a directory preview.
@@ -24,6 +28,7 @@ pub struct PreviewLimits {
     pub max_image_dim: u32,
     pub max_text_bytes: usize,
     pub max_text_lines: usize,
+    pub max_hex_bytes: usize,
 }
 
 impl Default for PreviewLimits {
@@ -40,6 +45,7 @@ impl PreviewLimits {
             max_image_dim: MAX_PREVIEW_IMAGE_DIM,
             max_text_bytes: MAX_TEXT_BYTES,
             max_text_lines: MAX_TEXT_LINES,
+            max_hex_bytes: MAX_PREVIEW_HEX_BYTES,
         }
     }
 
@@ -52,6 +58,7 @@ impl PreviewLimits {
             max_image_dim: MAX_QUICKLOOK_IMAGE_DIM,
             max_text_bytes: (max_bytes as usize).clamp(MAX_TEXT_BYTES, 2 * 1024 * 1024),
             max_text_lines: MAX_TEXT_LINES.max(8000),
+            max_hex_bytes: MAX_QUICKLOOK_HEX_BYTES,
         }
     }
 }
@@ -112,6 +119,7 @@ pub enum PreviewData {
         mime: String,
         description: String,
         total_bytes: u64,
+        bytes: Vec<u8>,
     },
     Plugin {
         plugin: String,

@@ -4,15 +4,14 @@ use crate::{
     ui::{
         format::format_size,
         theme_bridge::{UiTheme, highlight_to_layout_job},
-        widgets::{meta_row, paint_entry_icon},
+        widgets::{draw_hex_dump, meta_row, paint_entry_icon},
     },
 };
 use eframe::egui::{
-    self, Align, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Stroke,
-    Ui, Vec2,
+    self, Align, FontId, Layout, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Ui, Vec2,
 };
 use glaza_platform::{open_with_default, reveal_in_finder};
-use glaza_preview::{FileMetadata, PreviewData};
+use glaza_preview::{FileMetadata, PreviewData, format_hex_dump_text};
 use glaza_yazi::Entry;
 use std::path::{Path, PathBuf};
 
@@ -250,6 +249,11 @@ fn draw_preview_header(
                     PreviewData::Plugin { lines, .. } if ui.small_button("Copy").clicked() => {
                         copy_text_opt = Some(lines.join("\n"));
                     }
+                    PreviewData::Binary { bytes, .. }
+                        if !bytes.is_empty() && ui.small_button("Copy Hex").clicked() =>
+                    {
+                        copy_text_opt = Some(format_hex_dump_text(bytes));
+                    }
                     _ => {}
                 }
             }
@@ -290,8 +294,6 @@ fn draw_preview_body(
 ) -> Option<FileMetadata> {
     let mut active_meta: Option<FileMetadata> = None;
     let mut dir_nav: Option<(String, bool)> = None;
-    let mut open_clicked = false;
-    let mut finder_clicked = false;
 
     match &mut app.preview.state {
         PreviewState::Idle => {}
@@ -588,53 +590,30 @@ fn draw_preview_body(
                 }
                 PreviewData::Cancelled => {}
                 PreviewData::Binary {
-                    path,
                     mime,
                     description,
                     total_bytes,
+                    bytes,
+                    ..
                 } => {
-                    Frame::new()
-                        .fill(t.panel_bg)
-                        .stroke(Stroke::new(1.0, t.border))
-                        .corner_radius(8.0)
-                        .inner_margin(Margin::same(16))
-                        .outer_margin(Margin::same(16))
-                        .show(body_ui, |ui| {
-                            ui.label(RichText::new(&entry.name).size(14.0).strong().color(t.blue));
-                            ui.add_space(8.0);
-                            egui::Grid::new("bin_info_grid")
-                                .num_columns(2)
-                                .spacing([12.0, 6.0])
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new("Path").color(t.text_muted));
-                                    ui.label(RichText::new(path.as_str()).monospace());
-                                    ui.end_row();
-                                    ui.label(RichText::new("Type").color(t.text_muted));
-                                    ui.label(RichText::new(description.as_str()).monospace());
-                                    ui.end_row();
-                                    ui.label(RichText::new("MIME").color(t.text_muted));
-                                    ui.label(RichText::new(mime.as_str()).monospace());
-                                    ui.end_row();
-                                    ui.label(RichText::new("Size").color(t.text_muted));
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} ({total_bytes} bytes)",
-                                            format_size(*total_bytes)
-                                        ))
-                                        .monospace(),
-                                    );
-                                    ui.end_row();
-                                });
-                            ui.add_space(10.0);
-                            ui.horizontal(|ui| {
-                                if ui.button("Open with Default App").clicked() {
-                                    open_clicked = true;
-                                }
-                                if ui.button("Reveal in Finder").clicked() {
-                                    finder_clicked = true;
-                                }
-                            });
-                        });
+                    body_ui.horizontal(|ui| {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(format!("{description} · {mime}"))
+                                .monospace()
+                                .size(11.0)
+                                .color(t.text_dim),
+                        );
+                    });
+                    body_ui.add_space(4.0);
+                    draw_hex_dump(
+                        body_ui,
+                        "preview_binary_hex_scroll",
+                        bytes,
+                        *total_bytes,
+                        t.mono_size,
+                        t,
+                    );
                 }
             }
         }
@@ -647,12 +626,6 @@ fn draw_preview_body(
         } else {
             app.reveal_in_pane(pane_id, PathBuf::from(path), ctx);
         }
-    }
-    if open_clicked {
-        let _ = open_with_default(&entry.path);
-    }
-    if finder_clicked {
-        let _ = reveal_in_finder(&entry.path);
     }
 
     active_meta
