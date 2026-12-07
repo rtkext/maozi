@@ -609,4 +609,49 @@ mod tests {
             Some(vec!["shell -- qlmanage -p %h".into()])
         );
     }
+
+    #[test]
+    fn settings_font_selector_validates_input_and_preserves_multiword_draft() {
+        let ctx = egui::Context::default();
+        let (_root, _yazi_dir, glaza_dir, mut app) = isolated_test_app(&ctx, "");
+
+        // Opening Appearance tab preserves spaces in `font_draft` across frames (multi-word font typing).
+        app.modal = Some(ModalState::Settings {
+            tab: SettingsTab::Appearance,
+            filter: String::new(),
+            capturing: None,
+            recorded: Vec::new(),
+            editor: None,
+            plugin_args: String::new(),
+            write_to_yazi: false,
+            custom_rule: CustomRuleDraft::default(),
+        });
+        app.font_draft = "JetBrains ".to_owned();
+        run_ui_frame(&mut app, &ctx, Vec::new());
+        assert_eq!(app.font_draft, "JetBrains ");
+        assert_eq!(app.glaza_config.ui.font_family, None);
+
+        // Invalid font input must fail validation, populate `font_error`, and never persist to config.toml.
+        let bad = app.apply_validated_font("NoSuchFontFamilyXYZ999", &ctx);
+        assert!(bad.is_err());
+        assert!(app.font_error.is_some());
+        assert_eq!(app.glaza_config.ui.font_family, None);
+        assert!(!glaza_dir.join("config.toml").exists());
+
+        // Real system font validates, renders through egui cleanly, clears `font_error`, and persists.
+        if cfg!(target_os = "macos") {
+            assert!(app.apply_validated_font("Menlo", &ctx).is_ok());
+            assert_eq!(app.font_error, None);
+            assert_eq!(app.glaza_config.ui.font_family.as_deref(), Some("Menlo"));
+            let reloaded = GlazaConfig::load_from_dir(&glaza_dir);
+            assert_eq!(reloaded.ui.font_family.as_deref(), Some("Menlo"));
+            run_ui_frame(&mut app, &ctx, Vec::new());
+
+            // Empty string / Default resets back cleanly.
+            assert!(app.apply_validated_font("", &ctx).is_ok());
+            assert_eq!(app.glaza_config.ui.font_family, None);
+            assert_eq!(app.font_draft, "");
+            run_ui_frame(&mut app, &ctx, Vec::new());
+        }
+    }
 }

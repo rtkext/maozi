@@ -1,9 +1,10 @@
 use eframe::egui::{
     self, Color32, FontFamily, FontId, Stroke, TextFormat, text::LayoutJob,
 };
+use glaza_platform::{read_validated_font_bytes, resolve_and_validate_font};
 use glaza_preview::{TokenKind, highlight_line};
 use glaza_theme::{GlazaTheme, RgbaColor, SyntaxPalette, blend_color};
-use std::{env, fs, path::PathBuf, sync::Arc};
+use std::{env, path::PathBuf, sync::Arc};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct UiSyntaxPalette {
@@ -134,8 +135,8 @@ pub(crate) fn to_color32(c: RgbaColor) -> Color32 {
 }
 
 pub(crate) fn apply_to_egui(theme: &GlazaTheme, ctx: &egui::Context, reload_font: bool) {
-    if reload_font {
-        load_custom_or_kaku_font(ctx, theme.font_family.as_deref());
+    if reload_font && try_apply_font(ctx, theme.font_family.as_deref()).is_err() {
+        let _ = try_apply_font(ctx, None);
     }
     let base_theme = if theme.is_light {
         egui::Theme::Light
@@ -182,46 +183,53 @@ pub(crate) fn apply_to_egui(theme: &GlazaTheme, ctx: &egui::Context, reload_font
     ctx.set_style_of(base_theme, style);
 }
 
-fn load_custom_or_kaku_font(ctx: &egui::Context, preferred_font: Option<&str>) {
-    let mut candidates = Vec::new();
-    if let Some(pref) = preferred_font {
-        let p = PathBuf::from(pref);
-        if p.is_file() {
-            candidates.push(p);
-        } else if let Some(home) = env::var_os("HOME") {
-            let h = PathBuf::from(home);
-            candidates.push(h.join("Library/Fonts").join(format!("{pref}.ttf")));
-            candidates.push(PathBuf::from("/Library/Fonts").join(format!("{pref}.ttf")));
-        }
+/// Validates and loads `preferred_font` into `ctx`, or resets to the bundled/default font when `None`.
+pub(crate) fn try_apply_font(
+    ctx: &egui::Context,
+    preferred_font: Option<&str>,
+) -> Result<(), String> {
+    if let Some(spec) = preferred_font.map(str::trim).filter(|s| !s.is_empty()) {
+        let (_path, bytes) = resolve_and_validate_font(spec)?;
+        install_font_bytes(ctx, bytes);
+        return Ok(());
     }
+
+    let mut defaults = Vec::new();
     if let Some(home) = env::var_os("HOME") {
         let h = PathBuf::from(home);
-        candidates.push(h.join("Library/Fonts/CascadiaCode.ttf"));
-        candidates.push(h.join("Library/Fonts/JetBrainsMono-Regular.ttf"));
+        defaults.push(h.join("Library/Fonts/CascadiaCode.ttf"));
+        defaults.push(h.join("Library/Fonts/JetBrainsMono-Regular.ttf"));
     }
-    candidates.push(PathBuf::from("/Library/Fonts/CascadiaCode.ttf"));
+    defaults.push(PathBuf::from("/Library/Fonts/CascadiaCode.ttf"));
 
-    for path in candidates {
-        if let Ok(bytes) = fs::read(&path) {
-            let mut fonts = egui::FontDefinitions::default();
-            fonts.font_data.insert(
-                "glaza_mono".to_owned(),
-                Arc::new(egui::FontData::from_owned(bytes)),
-            );
-            fonts
-                .families
-                .entry(FontFamily::Monospace)
-                .or_default()
-                .insert(0, "glaza_mono".to_owned());
-            fonts
-                .families
-                .entry(FontFamily::Proportional)
-                .or_default()
-                .insert(0, "glaza_mono".to_owned());
-            ctx.set_fonts(fonts);
-            return;
+    for path in defaults {
+        if let Ok(bytes) = read_validated_font_bytes(&path) {
+            install_font_bytes(ctx, bytes);
+            return Ok(());
         }
     }
+
+    ctx.set_fonts(egui::FontDefinitions::default());
+    Ok(())
+}
+
+fn install_font_bytes(ctx: &egui::Context, bytes: Vec<u8>) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "glaza_mono".to_owned(),
+        Arc::new(egui::FontData::from_owned(bytes)),
+    );
+    fonts
+        .families
+        .entry(FontFamily::Monospace)
+        .or_default()
+        .insert(0, "glaza_mono".to_owned());
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, "glaza_mono".to_owned());
+    ctx.set_fonts(fonts);
 }
 
 fn token_color(kind: TokenKind, palette: &UiSyntaxPalette) -> Color32 {

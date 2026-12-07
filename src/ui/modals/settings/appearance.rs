@@ -121,16 +121,10 @@ pub(super) fn draw_appearance_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiThem
     tui_section_header(ui, "Typography & Density ([ui] in config.toml)", t);
 
     let mut ui_changed = false;
-    let mut reload_font = false;
     let cur_theme = mc.app.theme_mgr.theme.clone();
+    let available_fonts = mc.app.ensure_system_fonts().to_vec();
+    let mut apply_font_spec: Option<String> = None;
 
-    let mut font_buf = mc
-        .app
-        .glaza_config
-        .ui
-        .font_family
-        .clone()
-        .unwrap_or_default();
     ui.horizontal(|ui| {
         tui_key_label(
             ui,
@@ -139,29 +133,77 @@ pub(super) fn draw_appearance_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiThem
             t,
         );
         let resp = ui.add(
-            egui::TextEdit::singleline(&mut font_buf)
-                .desired_width(190.0)
+            egui::TextEdit::singleline(&mut mc.app.font_draft)
+                .desired_width(185.0)
                 .font(FontId::monospace(11.5))
-                .hint_text("CascadiaCode / JetBrainsMono-Regular"),
+                .hint_text("Menlo / JetBrains Mono / path.ttf"),
         );
         if resp.changed() {
-            let trimmed = font_buf.trim().to_owned();
-            mc.app.glaza_config.ui.font_family = if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            };
+            mc.app.font_error = None;
         }
-        if ui.button("Apply Font").clicked() {
-            ui_changed = true;
-            reload_font = true;
+        let submit_enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
+        egui::ComboBox::from_id_salt("settings_font_picker")
+            .width(115.0)
+            .selected_text(RichText::new("Installed").monospace().size(11.0))
+            .show_ui(ui, |ui| {
+                let active_lower = mc
+                    .app
+                    .glaza_config
+                    .ui
+                    .font_family
+                    .as_deref()
+                    .map(str::to_ascii_lowercase);
+                for font in available_fonts.iter().take(120) {
+                    let selected = active_lower
+                        .as_deref()
+                        .is_some_and(|a| a == font.name.to_ascii_lowercase());
+                    if ui
+                        .selectable_label(selected, RichText::new(&font.name).monospace().size(11.0))
+                        .on_hover_text(font.path.to_string_lossy().as_ref())
+                        .clicked()
+                    {
+                        apply_font_spec = Some(font.name.clone());
+                    }
+                }
+            });
+
+        if ui.button("Apply Font").clicked() || submit_enter {
+            apply_font_spec = Some(mc.app.font_draft.clone());
         }
-        if mc.app.glaza_config.ui.font_family.is_some() && ui.button("Default").clicked() {
-            mc.app.glaza_config.ui.font_family = None;
-            ui_changed = true;
-            reload_font = true;
+        if (mc.app.glaza_config.ui.font_family.is_some()
+            || !mc.app.font_draft.is_empty()
+            || mc.app.font_error.is_some())
+            && ui.button("Default").clicked()
+        {
+            apply_font_spec = Some(String::new());
         }
     });
+
+    if let Some(spec) = apply_font_spec {
+        match mc.app.apply_validated_font(&spec, mc.ctx) {
+            Ok(()) => {
+                let msg = if spec.trim().is_empty() {
+                    "Reset font to default".to_owned()
+                } else {
+                    format!("Applied font: {}", spec.trim())
+                };
+                mc.app.show_toast(msg, false);
+            }
+            Err(err) => {
+                mc.app.show_toast(err, true);
+            }
+        }
+    }
+
+    if let Some(err) = &mc.app.font_error {
+        ui.label(
+            RichText::new(err)
+                .monospace()
+                .size(11.0)
+                .color(t.red),
+        );
+    }
 
     ui.horizontal(|ui| {
         tui_key_label(
@@ -221,7 +263,7 @@ pub(super) fn draw_appearance_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiThem
     });
 
     if ui_changed {
-        mc.app.apply_ui_config(mc.ctx, reload_font);
+        mc.app.apply_ui_config(mc.ctx, false);
     }
 
     ui.add_space(6.0);

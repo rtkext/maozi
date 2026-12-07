@@ -11,11 +11,14 @@ use crate::{
         AppEvent, ContextTarget, HistoryOp, ModalState, NavInputState, PreviewController,
         TaskRegistry, ToastMessage, WorkspaceState,
     },
-    ui::{self, theme_bridge::{UiTheme, apply_to_egui}},
+    ui::{
+        self,
+        theme_bridge::{UiTheme, apply_to_egui, try_apply_font},
+    },
 };
 use eframe::egui::{self, Ui};
 use glaza_keymap::KeymapStore;
-use glaza_platform::{QuickLookHandle, home_directory};
+use glaza_platform::{DiscoveredFont, QuickLookHandle, discover_system_fonts, home_directory};
 use glaza_theme::ThemeManager;
 use glaza_yazi::{Action, Client, Session};
 use glaza_yazi_config::{GlazaConfig, YaziConfig};
@@ -60,6 +63,9 @@ pub(crate) struct GlazaApp {
     pub(crate) context_target: Option<ContextTarget>,
     pub(crate) toast: Option<ToastMessage>,
     pub(crate) plugin_init_error: Option<String>,
+    pub(crate) font_draft: String,
+    pub(crate) font_error: Option<String>,
+    pub(crate) system_fonts: Option<Vec<DiscoveredFont>>,
 }
 
 impl Drop for GlazaApp {
@@ -116,6 +122,7 @@ impl GlazaApp {
         let ui_theme = UiTheme::from(&theme_mgr.theme);
 
         let (stage_ratio, parent_ratio) = compute_workspace_ratios(yazi_config.mgr.ratio);
+        let font_draft = glaza_config.ui.font_family.clone().unwrap_or_default();
 
         let (tx, rx) = mpsc::channel();
         let home_dir = home_directory();
@@ -156,7 +163,37 @@ impl GlazaApp {
             context_target: None,
             toast: None,
             plugin_init_error: None,
+            font_draft,
+            font_error: None,
+            system_fonts: None,
         }
+    }
+
+    pub(crate) fn ensure_system_fonts(&mut self) -> &[DiscoveredFont] {
+        self.system_fonts.get_or_insert_with(discover_system_fonts)
+    }
+
+    pub(crate) fn apply_validated_font(
+        &mut self,
+        spec: &str,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        let trimmed = spec.trim();
+        if trimmed.is_empty() {
+            self.glaza_config.ui.font_family = None;
+            self.font_draft.clear();
+            self.font_error = None;
+            self.apply_ui_config(ctx, true);
+            return Ok(());
+        }
+        try_apply_font(ctx, Some(trimmed)).inspect_err(|err| {
+            self.font_error = Some(err.clone());
+        })?;
+        self.glaza_config.ui.font_family = Some(trimmed.to_owned());
+        self.font_draft = trimmed.to_owned();
+        self.font_error = None;
+        self.apply_ui_config(ctx, false);
+        Ok(())
     }
 
     pub(crate) fn show_toast(&mut self, text: impl Into<String>, is_error: bool) {
@@ -176,6 +213,8 @@ impl GlazaApp {
 
     pub(crate) fn reload_theme(&mut self, ctx: &egui::Context) {
         self.theme_mgr.reload(&self.glaza_config);
+        self.font_draft = self.glaza_config.ui.font_family.clone().unwrap_or_default();
+        self.font_error = None;
         apply_to_egui(&self.theme_mgr.theme, ctx, true);
         self.ui_theme = UiTheme::from(&self.theme_mgr.theme);
     }
@@ -232,6 +271,8 @@ impl GlazaApp {
         };
         self.yazi_config = self.yazi_base_config.merged_with_glaza(&self.glaza_config);
         self.keymap.reload(&self.yazi_base_config, &self.glaza_config);
+        self.font_draft = self.glaza_config.ui.font_family.clone().unwrap_or_default();
+        self.font_error = None;
         self.reload_theme(ctx);
         if let Some(show) = self.glaza_config.ui.show_preview {
             self.preview.show_preview = show;

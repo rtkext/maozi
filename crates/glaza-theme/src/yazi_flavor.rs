@@ -425,13 +425,19 @@ impl GlazaTheme {
         {
             self.font_family = Some(f.trim().to_owned());
         }
-        if let Some(s) = ov.mono_size {
+        if let Some(s) = ov.mono_size
+            && s.is_finite()
+        {
             self.mono_size = s.clamp(9.0, 22.0);
         }
-        if let Some(s) = ov.body_size {
+        if let Some(s) = ov.body_size
+            && s.is_finite()
+        {
             self.body_size = s.clamp(9.0, 22.0);
         }
-        if let Some(h) = ov.row_height {
+        if let Some(h) = ov.row_height
+            && h.is_finite()
+        {
             self.row_height = h.clamp(18.0, 40.0);
         }
     }
@@ -443,13 +449,19 @@ impl GlazaTheme {
         {
             self.font_family = Some(f.trim().to_owned());
         }
-        if let Some(s) = ui.mono_size {
+        if let Some(s) = ui.mono_size
+            && s.is_finite()
+        {
             self.mono_size = s.clamp(9.0, 22.0);
         }
-        if let Some(s) = ui.body_size {
+        if let Some(s) = ui.body_size
+            && s.is_finite()
+        {
             self.body_size = s.clamp(9.0, 22.0);
         }
-        if let Some(h) = ui.row_height {
+        if let Some(h) = ui.row_height
+            && h.is_finite()
+        {
             self.row_height = h.clamp(18.0, 40.0);
         }
     }
