@@ -7,9 +7,9 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use glaza_platform::{
     fs_meta::{default_app_for_path, format_system_time_meta, format_unix_perms},
-    is_disk_image_path, is_image_metadata_path, is_svg_path, is_video_path,
-    read_disk_image_metadata_rows, read_image_metadata_rows, read_svg_metadata_rows,
-    read_video_probe,
+    is_disk_image_path, is_image_metadata_path, is_pdf_path, is_svg_path, is_video_path,
+    read_disk_image_metadata_rows, read_image_metadata_rows, read_pdf_metadata_rows,
+    read_svg_metadata_rows, read_video_probe,
 };
 use std::{fs, path::Path};
 
@@ -95,6 +95,12 @@ pub fn read_metadata(path_str: &str, perm_hint: Option<&str>) -> Result<FileMeta
         Vec::new()
     };
 
+    let document_rows = if !is_dir && is_pdf_path(path) {
+        read_pdf_metadata_rows(path)
+    } else {
+        Vec::new()
+    };
+
     let disk_image_rows = if !is_dir && is_disk_image_path(path) {
         read_disk_image_metadata_rows(path)
     } else {
@@ -112,6 +118,7 @@ pub fn read_metadata(path_str: &str, perm_hint: Option<&str>) -> Result<FileMeta
         checksum,
         image_rows,
         video_rows,
+        document_rows,
         disk_image_rows,
     })
 }

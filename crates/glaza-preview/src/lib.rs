@@ -12,7 +12,7 @@ pub use handlers::binary::format_hex_dump_text;
 pub use highlight::{
     HighlightedSpan, LineHighlight, TokenKind, detect_language, highlight_line,
 };
-pub use loader::{read_preview, read_preview_with_limits};
+pub use loader::{read_pdf_page_with_limits, read_preview, read_preview_with_limits};
 pub use metadata::read_metadata;
 pub use model::{
     FileMetadata, MAX_PREVIEW_IMAGE_DIM, MAX_QUICKLOOK_IMAGE_DIM, PreviewData, PreviewDirItem,
@@ -272,6 +272,39 @@ mod tests {
                     assert!(!rgba.is_empty());
                 }
                 other => panic!("expected video preview, got {other:?}"),
+            }
+        }
+
+        // PDF preview + page navigation + metadata (on macOS CoreGraphics or pdftoppm)
+        let pdf_path = dir.join("sample.pdf");
+        let pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>\nendobj\n4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000123 00000 n \n0000000192 00000 n \ntrailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n261\n%%EOF\n";
+        fs::write(&pdf_path, pdf_bytes).unwrap();
+        if cfg!(target_os = "macos") {
+            let pdf_meta = read_metadata(pdf_path.to_str().unwrap(), None).unwrap();
+            assert!(pdf_meta.document_rows.iter().any(|(k, v)| k == "PAGES" && v == "2"));
+            match read_preview(pdf_path.to_str().unwrap(), false, 1, Some(Arc::clone(&seq)))
+                .await
+                .unwrap()
+            {
+                PreviewData::Pdf {
+                    page, page_count, ..
+                } => assert_eq!((page, page_count), (1, 2)),
+                other => panic!("expected PDF page 1 preview, got {other:?}"),
+            }
+            match crate::read_pdf_page_with_limits(
+                pdf_path.to_str().unwrap(),
+                2,
+                1,
+                Some(Arc::clone(&seq)),
+                generous,
+            )
+            .await
+            .unwrap()
+            {
+                PreviewData::Pdf {
+                    page, page_count, ..
+                } => assert_eq!((page, page_count), (2, 2)),
+                other => panic!("expected PDF page 2 preview, got {other:?}"),
             }
         }
     }

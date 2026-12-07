@@ -108,6 +108,16 @@ pub enum PreviewData {
         rgba: Vec<u8>,
         total_bytes: u64,
     },
+    Pdf {
+        page: usize,
+        page_count: usize,
+        orig_width: usize,
+        orig_height: usize,
+        tex_width: usize,
+        tex_height: usize,
+        rgba: Vec<u8>,
+        total_bytes: u64,
+    },
     Archive {
         format: String,
         entries: Vec<String>,
@@ -133,7 +143,7 @@ pub enum PreviewData {
 }
 
 impl PreviewData {
-    /// Returns original `(width, height)` if this preview holds an image or video frame.
+    /// Returns original `(width, height)` if this preview holds an image, video frame, or PDF page.
     pub fn raster_dimensions(&self) -> Option<(usize, usize)> {
         match self {
             Self::Image {
@@ -142,6 +152,11 @@ impl PreviewData {
                 ..
             }
             | Self::Video {
+                orig_width,
+                orig_height,
+                ..
+            }
+            | Self::Pdf {
                 orig_width,
                 orig_height,
                 ..
@@ -160,6 +175,12 @@ impl PreviewData {
                 ..
             }
             | Self::Video {
+                tex_width,
+                tex_height,
+                rgba,
+                ..
+            }
+            | Self::Pdf {
                 tex_width,
                 tex_height,
                 rgba,
@@ -247,6 +268,7 @@ pub struct FileMetadata {
     pub checksum: Option<String>,
     pub image_rows: Vec<(String, String)>,
     pub video_rows: Vec<(String, String)>,
+    pub document_rows: Vec<(String, String)>,
     pub disk_image_rows: Vec<(String, String)>,
 }
 

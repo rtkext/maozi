@@ -2,6 +2,7 @@
 //! discovery, archive handling, filesystem metadata, and shell commands.
 
 pub mod archive;
+pub mod document;
 pub mod fs_meta;
 pub mod launch;
 pub mod macos_apps;
@@ -12,6 +13,10 @@ pub mod shell;
 pub use archive::{
     archive_format, archive_stem, extract_archive, is_archive_path, list_archive_entries,
     unique_dest_path,
+};
+pub use document::{
+    PdfPageBitmap, PdfRenderOutput, is_pdf_path, read_pdf_metadata_rows,
+    render_pdf_page_png_fallback, render_pdf_page_rgba,
 };
 pub use fs_meta::{
     default_app_for_path, file_identity, format_system_time_meta, format_unix_perms,

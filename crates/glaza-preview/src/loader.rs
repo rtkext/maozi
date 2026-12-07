@@ -19,6 +19,41 @@ pub(crate) fn is_cancelled(seq: u64, latest_seq: Option<&AtomicU64>) -> bool {
     latest_seq.is_some_and(|cur| cur.load(Ordering::Relaxed) != seq)
 }
 
+/// Loads a specific 1-based page of a PDF file for Quick Look page navigation.
+pub async fn read_pdf_page_with_limits(
+    path_str: &str,
+    page: usize,
+    seq: u64,
+    latest_seq: Option<Arc<AtomicU64>>,
+    limits: PreviewLimits,
+) -> Result<PreviewData> {
+    if is_cancelled(seq, latest_seq.as_deref()) {
+        return Ok(PreviewData::Cancelled);
+    }
+    let path = Path::new(path_str);
+    ensure!(path.is_absolute(), "PDF path must be absolute");
+    let meta = fs::metadata(path).with_context(|| format!("Cannot inspect {}", path.display()))?;
+    let total_bytes = meta.len();
+    let pdf_path = path.to_path_buf();
+    let pdf_dim = limits.max_image_dim;
+    if let Some(pdf_preview) = tokio::task::spawn_blocking(move || {
+        handlers::pdf::read_pdf_preview(
+            &pdf_path,
+            page,
+            total_bytes,
+            seq,
+            latest_seq.as_deref(),
+            pdf_dim,
+        )
+    })
+    .await
+    .context("PDF preview worker panicked")?
+    {
+        return Ok(pdf_preview);
+    }
+    handlers::binary::read_binary_preview(path, path_str, total_bytes, limits.max_hex_bytes).await
+}
+
 /// Loads a preview payload using default size/line limits.
 pub async fn read_preview(
     path_str: &str,
@@ -75,6 +110,27 @@ pub async fn read_preview_with_limits(
         return Ok(PreviewData::Empty {
             message: "Empty file (0 B)".to_owned(),
         });
+    }
+
+    if glaza_platform::is_pdf_path(path) {
+        let pdf_path = path.to_path_buf();
+        let latest_owned = latest_seq.clone();
+        let pdf_dim = limits.max_image_dim;
+        if let Some(pdf_preview) = tokio::task::spawn_blocking(move || {
+            handlers::pdf::read_pdf_preview(
+                &pdf_path,
+                1,
+                total_bytes,
+                seq,
+                latest_owned.as_deref(),
+                pdf_dim,
+            )
+        })
+        .await
+        .context("PDF preview worker panicked")?
+        {
+            return Ok(pdf_preview);
+        }
     }
 
     if glaza_platform::is_video_path(path) {
