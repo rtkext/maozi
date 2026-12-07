@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-/// Decoded RGBA bitmap for a rendered PDF page.
+/// Decoded RGBA bitmap for a rendered PDF page plus per-page point dimensions.
 #[derive(Debug, Clone)]
 pub struct PdfPageBitmap {
     pub page: usize,
@@ -11,6 +11,7 @@ pub struct PdfPageBitmap {
     pub orig_height: usize,
     pub tex_width: usize,
     pub tex_height: usize,
+    pub page_sizes: Vec<(u16, u16)>,
     pub rgba: Vec<u8>,
 }
 
@@ -36,6 +37,26 @@ pub fn render_pdf_page_rgba(
     max_dim: u32,
 ) -> Option<PdfRenderOutput> {
     macos_pdf::render_page(path, page_1based, max_dim.max(64))
+}
+
+/// Renders `page_1based` of an in-memory PDF document into an RGBA bitmap on macOS CoreGraphics.
+#[cfg(target_os = "macos")]
+pub fn render_pdf_page_rgba_from_bytes(
+    pdf_bytes: &[u8],
+    page_1based: usize,
+    max_dim: u32,
+) -> Option<PdfRenderOutput> {
+    macos_pdf::render_page_from_bytes(pdf_bytes, page_1based, max_dim.max(64))
+}
+
+/// Non-macOS fallback stub for in-memory PDF buffers.
+#[cfg(not(target_os = "macos"))]
+pub fn render_pdf_page_rgba_from_bytes(
+    _pdf_bytes: &[u8],
+    _page_1based: usize,
+    _max_dim: u32,
+) -> Option<PdfRenderOutput> {
+    None
 }
 
 /// Non-macOS targets use `render_pdf_page_png_fallback`.
@@ -166,7 +187,15 @@ mod macos_pdf {
 
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
+        fn CGDataProviderCreateWithData(
+            info: *const c_void,
+            data: *const u8,
+            size: usize,
+            release_data: *const c_void,
+        ) -> *const c_void;
+        fn CGDataProviderRelease(provider: *const c_void);
         fn CGPDFDocumentCreateWithURL(url: *const c_void) -> *const c_void;
+        fn CGPDFDocumentCreateWithProvider(provider: *const c_void) -> *const c_void;
         fn CGPDFDocumentRelease(document: *const c_void);
         fn CGPDFDocumentIsEncrypted(document: *const c_void) -> u8;
         fn CGPDFDocumentIsUnlocked(document: *const c_void) -> u8;
@@ -231,6 +260,30 @@ mod macos_pdf {
                 }
             }
         }
+
+        fn open_bytes(bytes: &[u8]) -> Option<Self> {
+            unsafe {
+                if bytes.is_empty() {
+                    return None;
+                }
+                let provider = CGDataProviderCreateWithData(
+                    ptr::null(),
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    ptr::null(),
+                );
+                if provider.is_null() {
+                    return None;
+                }
+                let doc = CGPDFDocumentCreateWithProvider(provider);
+                CGDataProviderRelease(provider);
+                if doc.is_null() {
+                    None
+                } else {
+                    Some(Self(doc))
+                }
+            }
+        }
     }
     impl Drop for PdfDoc {
         fn drop(&mut self) {
@@ -263,6 +316,23 @@ mod macos_pdf {
         max_dim: u32,
     ) -> Option<PdfRenderOutput> {
         let doc = PdfDoc::open(path)?;
+        render_doc_page(&doc, page_1based, max_dim)
+    }
+
+    pub(super) fn render_page_from_bytes(
+        bytes: &[u8],
+        page_1based: usize,
+        max_dim: u32,
+    ) -> Option<PdfRenderOutput> {
+        let doc = PdfDoc::open_bytes(bytes)?;
+        render_doc_page(&doc, page_1based, max_dim)
+    }
+
+    fn render_doc_page(
+        doc: &PdfDoc,
+        page_1based: usize,
+        max_dim: u32,
+    ) -> Option<PdfRenderOutput> {
         unsafe {
             let page_count = CGPDFDocumentGetNumberOfPages(doc.0);
             if CGPDFDocumentIsEncrypted(doc.0) != 0 && CGPDFDocumentIsUnlocked(doc.0) == 0 {
@@ -279,6 +349,21 @@ mod macos_pdf {
             let (box_kind, pt_w, pt_h) = effective_page_size(pdf_page);
             if pt_w <= 0.5 || pt_h <= 0.5 {
                 return None;
+            }
+
+            let capped_pages = page_count.min(400);
+            let mut page_sizes = Vec::with_capacity(capped_pages);
+            for p_idx in 1..=capped_pages {
+                let p = CGPDFDocumentGetPage(doc.0, p_idx);
+                if p.is_null() {
+                    page_sizes.push((pt_w.round().clamp(1.0, 65000.0) as u16, pt_h.round().clamp(1.0, 65000.0) as u16));
+                } else {
+                    let (_, pw, ph) = effective_page_size(p);
+                    page_sizes.push((
+                        pw.round().clamp(1.0, 65000.0) as u16,
+                        ph.round().clamp(1.0, 65000.0) as u16,
+                    ));
+                }
             }
 
             let scale = (max_dim as f64) / pt_w.max(pt_h);
@@ -332,6 +417,7 @@ mod macos_pdf {
                 orig_height: orig_h,
                 tex_width: tex_w,
                 tex_height: tex_h,
+                page_sizes,
                 rgba,
             }))
         }

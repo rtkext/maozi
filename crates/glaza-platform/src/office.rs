@@ -57,9 +57,12 @@ pub fn office_format_label(path: &Path) -> Option<(&'static str, &'static str)> 
     Some(info)
 }
 
-/// Decoded Office preview payload: extracted readable text/tables or rasterized thumbnail PNG.
+/// Decoded Office preview payload: paginated vector PDF bytes, readable text/tables, or cover thumbnail.
 #[derive(Debug)]
 pub enum OfficePreviewContent {
+    PdfBytes {
+        pdf_bytes: Vec<u8>,
+    },
     Text {
         format_label: String,
         content: String,
@@ -70,7 +73,7 @@ pub enum OfficePreviewContent {
     },
 }
 
-/// Extracts readable text (`textutil` / OOXML / ODF) or falls back to `qlmanage -t` cover thumbnail.
+/// Extracts formatted PDF pages (`doc/docx/rtf/odt` on macOS), readable text/tables, or thumbnail PNG.
 pub fn extract_office_preview(
     path: &Path,
     max_bytes: usize,
@@ -84,6 +87,10 @@ pub fn extract_office_preview(
 
     match ext.as_str() {
         "doc" | "docx" | "rtf" | "odt" => {
+            #[cfg(target_os = "macos")]
+            if let Some(pdf_bytes) = render_office_to_pdf_bytes(path, &ext) {
+                return Some(OfficePreviewContent::PdfBytes { pdf_bytes });
+            }
             #[cfg(target_os = "macos")]
             if let Some(txt) = extract_with_textutil(path, max_bytes)
                 && !txt.trim().is_empty()
@@ -195,6 +202,280 @@ pub fn read_office_metadata_rows(path: &Path) -> Vec<(String, String)> {
         }
     }
     rows
+}
+
+#[cfg(target_os = "macos")]
+fn render_office_to_pdf_bytes(path: &Path, ext: &str) -> Option<Vec<u8>> {
+    let rtf_bytes = if ext == "rtf" {
+        fs::read(path).ok()?
+    } else {
+        let out = std::process::Command::new("/usr/bin/textutil")
+            .args(["-convert", "rtf", "-stdout"])
+            .arg(path)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() || out.stdout.is_empty() {
+            return None;
+        }
+        out.stdout
+    };
+    macos_render_rtf_to_pdf(&rtf_bytes)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_render_rtf_to_pdf(rtf_bytes: &[u8]) -> Option<Vec<u8>> {
+    use std::{ffi::c_void, mem::transmute, ptr};
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGAffineTransform {
+        a: f64,
+        b: f64,
+        c: f64,
+        d: f64,
+        tx: f64,
+        ty: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CFRange {
+        location: isize,
+        length: isize,
+    }
+
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const i8) -> *const c_void;
+        fn sel_registerName(name: *const i8) -> *const c_void;
+        fn objc_msgSend();
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+    }
+
+    #[link(name = "Foundation", kind = "framework")]
+    unsafe extern "C" {}
+    #[link(name = "AppKit", kind = "framework")]
+    unsafe extern "C" {}
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFDataCreateMutable(allocator: *const c_void, capacity: isize) -> *mut c_void;
+        fn CFDataGetLength(the_data: *const c_void) -> isize;
+        fn CFDataGetBytePtr(the_data: *const c_void) -> *const u8;
+        fn CFAttributedStringGetLength(a_str: *const c_void) -> isize;
+        fn CFRelease(cf: *const c_void);
+    }
+
+    #[link(name = "CoreText", kind = "framework")]
+    unsafe extern "C" {
+        fn CTFramesetterCreateWithAttributedString(attr_string: *const c_void) -> *const c_void;
+        fn CTFramesetterCreateFrame(
+            framesetter: *const c_void,
+            string_range: CFRange,
+            path: *const c_void,
+            frame_attributes: *const c_void,
+        ) -> *const c_void;
+        fn CTFrameGetVisibleStringRange(frame: *const c_void) -> CFRange;
+        fn CTFrameDraw(frame: *const c_void, context: *const c_void);
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGDataConsumerCreateWithCFData(data: *mut c_void) -> *const c_void;
+        fn CGDataConsumerRelease(consumer: *const c_void);
+        fn CGPDFContextCreate(
+            consumer: *const c_void,
+            media_box: *const CGRect,
+            auxiliary_info: *const c_void,
+        ) -> *const c_void;
+        fn CGPDFContextBeginPage(context: *const c_void, page_info: *const c_void);
+        fn CGPDFContextEndPage(context: *const c_void);
+        fn CGPDFContextClose(context: *const c_void);
+        fn CGContextRelease(ctx: *const c_void);
+        fn CGContextSetRGBFillColor(ctx: *const c_void, r: f64, g: f64, b: f64, a: f64);
+        fn CGContextFillRect(ctx: *const c_void, rect: CGRect);
+        fn CGContextSetTextMatrix(ctx: *const c_void, t: CGAffineTransform);
+        fn CGPathCreateWithRect(rect: CGRect, transform: *const c_void) -> *const c_void;
+        fn CGPathRelease(path: *const c_void);
+    }
+
+    if rtf_bytes.is_empty() {
+        return None;
+    }
+
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let res = (|| -> Option<Vec<u8>> {
+            let ns_data_cls = objc_getClass(c"NSData".as_ptr());
+            let ns_attr_cls = objc_getClass(c"NSAttributedString".as_ptr());
+            if ns_data_cls.is_null() || ns_attr_cls.is_null() {
+                return None;
+            }
+
+            let sel_data = sel_registerName(c"dataWithBytes:length:".as_ptr());
+            let sel_alloc = sel_registerName(c"alloc".as_ptr());
+            let sel_init_rtf = sel_registerName(c"initWithRTF:documentAttributes:".as_ptr());
+            let sel_release = sel_registerName(c"release".as_ptr());
+
+            let msg_data: unsafe extern "C" fn(
+                *const c_void,
+                *const c_void,
+                *const u8,
+                usize,
+            ) -> *const c_void = transmute(objc_msgSend as *const ());
+            let msg_alloc: unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void =
+                transmute(objc_msgSend as *const ());
+            let msg_init_rtf: unsafe extern "C" fn(
+                *const c_void,
+                *const c_void,
+                *const c_void,
+                *mut *const c_void,
+            ) -> *const c_void = transmute(objc_msgSend as *const ());
+            let msg_release: unsafe extern "C" fn(*const c_void, *const c_void) =
+                transmute(objc_msgSend as *const ());
+
+            let ns_data = msg_data(ns_data_cls, sel_data, rtf_bytes.as_ptr(), rtf_bytes.len());
+            if ns_data.is_null() {
+                return None;
+            }
+            let raw_attr = msg_alloc(ns_attr_cls, sel_alloc);
+            if raw_attr.is_null() {
+                return None;
+            }
+            let attr_str = msg_init_rtf(raw_attr, sel_init_rtf, ns_data, ptr::null_mut());
+            if attr_str.is_null() {
+                return None;
+            }
+
+            let total_len = CFAttributedStringGetLength(attr_str);
+            if total_len <= 0 {
+                msg_release(attr_str, sel_release);
+                return None;
+            }
+
+            let framesetter = CTFramesetterCreateWithAttributedString(attr_str);
+            if framesetter.is_null() {
+                msg_release(attr_str, sel_release);
+                return None;
+            }
+
+            let cf_data = CFDataCreateMutable(ptr::null(), 0);
+            if cf_data.is_null() {
+                CFRelease(framesetter);
+                msg_release(attr_str, sel_release);
+                return None;
+            }
+            let consumer = CGDataConsumerCreateWithCFData(cf_data);
+            if consumer.is_null() {
+                CFRelease(cf_data);
+                CFRelease(framesetter);
+                msg_release(attr_str, sel_release);
+                return None;
+            }
+
+            let media_box = CGRect {
+                origin: CGPoint { x: 0.0, y: 0.0 },
+                size: CGSize {
+                    width: 595.0,
+                    height: 842.0,
+                },
+            };
+            let content_rect = CGRect {
+                origin: CGPoint { x: 48.0, y: 48.0 },
+                size: CGSize {
+                    width: 595.0 - 96.0,
+                    height: 842.0 - 96.0,
+                },
+            };
+            let ctx = CGPDFContextCreate(consumer, &media_box, ptr::null());
+            CGDataConsumerRelease(consumer);
+            if ctx.is_null() {
+                CFRelease(cf_data);
+                CFRelease(framesetter);
+                msg_release(attr_str, sel_release);
+                return None;
+            }
+
+            let cg_path = CGPathCreateWithRect(content_rect, ptr::null());
+            let identity = CGAffineTransform {
+                a: 1.0,
+                b: 0.0,
+                c: 0.0,
+                d: 1.0,
+                tx: 0.0,
+                ty: 0.0,
+            };
+
+            let mut offset = 0isize;
+            let mut page_idx = 0usize;
+            while offset < total_len && page_idx < 200 {
+                let frame = CTFramesetterCreateFrame(
+                    framesetter,
+                    CFRange {
+                        location: offset,
+                        length: 0,
+                    },
+                    cg_path,
+                    ptr::null(),
+                );
+                if frame.is_null() {
+                    break;
+                }
+                let vis = CTFrameGetVisibleStringRange(frame);
+                CGPDFContextBeginPage(ctx, ptr::null());
+                CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
+                CGContextFillRect(ctx, media_box);
+                CGContextSetTextMatrix(ctx, identity);
+                CTFrameDraw(frame, ctx);
+                CGPDFContextEndPage(ctx);
+                CFRelease(frame);
+
+                if vis.length <= 0 {
+                    break;
+                }
+                offset += vis.length;
+                page_idx += 1;
+            }
+
+            CGPathRelease(cg_path);
+            CGPDFContextClose(ctx);
+            CGContextRelease(ctx);
+            CFRelease(framesetter);
+            msg_release(attr_str, sel_release);
+
+            let out_len = CFDataGetLength(cf_data);
+            let out_ptr = CFDataGetBytePtr(cf_data);
+            let pdf = if out_len > 0 && !out_ptr.is_null() {
+                Some(std::slice::from_raw_parts(out_ptr, out_len as usize).to_vec())
+            } else {
+                None
+            };
+            CFRelease(cf_data);
+            pdf
+        })();
+        objc_autoreleasePoolPop(pool);
+        res
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -675,7 +956,17 @@ mod tests {
                 r#"{\rtf1\ansi\deff0 {\fonttbl {\f0 Helvetica;}}\f0\fs24 Quarterly Office Note\par Second paragraph}"#,
             )
             .unwrap();
-            match extract_office_preview(&rtf_path, 8192, 640).expect("RTF textutil extraction") {
+            match extract_office_preview(&rtf_path, 8192, 640).expect("RTF office preview") {
+                OfficePreviewContent::PdfBytes { pdf_bytes } => {
+                    assert!(pdf_bytes.starts_with(b"%PDF-"));
+                    let rendered = crate::document::render_pdf_page_rgba_from_bytes(&pdf_bytes, 1, 800)
+                        .expect("CoreGraphics render of office PDF");
+                    let crate::PdfRenderOutput::Rgba(bmp) = rendered else {
+                        panic!("expected RGBA page");
+                    };
+                    assert_eq!(bmp.page_count, 1);
+                    assert!(bmp.rgba.chunks_exact(4).any(|px| px[0] < 240 || px[1] < 240));
+                }
                 OfficePreviewContent::Text {
                     format_label,
                     content,
@@ -684,7 +975,40 @@ mod tests {
                     assert!(content.contains("Quarterly Office Note"));
                     assert!(content.contains("Second paragraph"));
                 }
-                other => panic!("expected extracted RTF text, got {other:?}"),
+                other => panic!("expected Office PDF or text preview, got {other:?}"),
+            }
+
+            // Convert txt -> real DOCX via textutil and confirm multi-page PDF pagination.
+            let txt_src = dir.path().join("long.txt");
+            let docx_path = dir.path().join("long.docx");
+            let long_body = (1..=90)
+                .map(|i| format!("Section line {i}: Detailed quarterly financial narrative text."))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&txt_src, long_body).unwrap();
+            let conv_ok = std::process::Command::new("/usr/bin/textutil")
+                .args(["-convert", "docx"])
+                .arg(&txt_src)
+                .arg("-output")
+                .arg(&docx_path)
+                .status()
+                .is_ok_and(|s| s.success());
+            if conv_ok {
+                match extract_office_preview(&docx_path, 8192, 640).expect("DOCX preview") {
+                    OfficePreviewContent::PdfBytes { pdf_bytes } => {
+                        let rendered = crate::document::render_pdf_page_rgba_from_bytes(&pdf_bytes, 1, 800)
+                            .expect("DOCX PDF render");
+                        let crate::PdfRenderOutput::Rgba(bmp) = rendered else {
+                            panic!("expected DOCX RGBA");
+                        };
+                        assert!(
+                            bmp.page_count >= 2,
+                            "expected multi-page paginated DOCX PDF, got {} pages",
+                            bmp.page_count
+                        );
+                    }
+                    other => panic!("expected Office PdfBytes for DOCX, got {other:?}"),
+                }
             }
         }
     }
