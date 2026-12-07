@@ -12,11 +12,13 @@ pub use handlers::binary::format_hex_dump_text;
 pub use highlight::{
     HighlightedSpan, LineHighlight, TokenKind, detect_language, highlight_line,
 };
-pub use loader::{read_pdf_page_with_limits, read_preview, read_preview_with_limits};
+pub use loader::{
+    read_pdf_page_from_source, read_pdf_page_with_limits, read_preview, read_preview_with_limits,
+};
 pub use metadata::read_metadata;
 pub use model::{
-    FileMetadata, MAX_PREVIEW_IMAGE_DIM, MAX_QUICKLOOK_IMAGE_DIM, PreviewData, PreviewDirItem,
-    PreviewLimits, SearchResult, guess_mime_for_path,
+    FileMetadata, MAX_PREVIEW_IMAGE_DIM, MAX_QUICKLOOK_IMAGE_DIM, MAX_QUICKLOOK_PDF_DIM,
+    PreviewData, PreviewDirItem, PreviewLimits, SearchResult, guess_mime_for_path,
 };
 pub use search::{
     list_fzf_candidates, search_files, yazi_smart_matches, yazi_smart_tokens_match,
@@ -327,13 +329,14 @@ mod tests {
                 .await
                 .unwrap()
             {
+                PreviewData::Pdf { page_count, .. } => assert_eq!(page_count, 1),
                 PreviewData::Document {
                     format, content, ..
                 } => {
                     assert_eq!(format, "RTF");
                     assert!(content.contains("Office Summary Line"));
                 }
-                other => panic!("expected Office Document preview, got {other:?}"),
+                other => panic!("expected Office PDF/Document preview, got {other:?}"),
             }
         }
     }

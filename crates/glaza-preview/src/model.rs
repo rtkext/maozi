@@ -1,5 +1,7 @@
 //! Data models and limits for file previews, metadata, and search results.
 
+use std::sync::Arc;
+
 /// Maximum UTF-8 bytes read for text file previews.
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// Maximum number of lines included in a text file preview.
@@ -10,6 +12,8 @@ pub const MAX_IMAGE_BYTES: u64 = 24 * 1024 * 1024;
 pub const MAX_PREVIEW_IMAGE_DIM: u32 = 640;
 /// Maximum width or height (in pixels) for Quick Look modal images.
 pub const MAX_QUICKLOOK_IMAGE_DIM: u32 = 1280;
+/// Maximum width or height (in pixels) for Retina-crisp Quick Look PDF/Office pages.
+pub const MAX_QUICKLOOK_PDF_DIM: u32 = 2200;
 /// Maximum prefix bytes read for side-pane binary hex dump previews (8 KiB = 512 rows).
 pub const MAX_PREVIEW_HEX_BYTES: usize = 8 * 1024;
 /// Maximum prefix bytes read for Quick Look modal hex dumps (32 KiB = 2048 rows).
@@ -26,6 +30,7 @@ pub const MAX_SEARCH_RESULTS: usize = 200;
 pub struct PreviewLimits {
     pub max_image_bytes: u64,
     pub max_image_dim: u32,
+    pub max_pdf_dim: u32,
     pub max_text_bytes: usize,
     pub max_text_lines: usize,
     pub max_hex_bytes: usize,
@@ -43,6 +48,7 @@ impl PreviewLimits {
         Self {
             max_image_bytes: MAX_IMAGE_BYTES,
             max_image_dim: MAX_PREVIEW_IMAGE_DIM,
+            max_pdf_dim: MAX_PREVIEW_IMAGE_DIM,
             max_text_bytes: MAX_TEXT_BYTES,
             max_text_lines: MAX_TEXT_LINES,
             max_hex_bytes: MAX_PREVIEW_HEX_BYTES,
@@ -56,6 +62,7 @@ impl PreviewLimits {
         Self {
             max_image_bytes: max_bytes,
             max_image_dim: MAX_QUICKLOOK_IMAGE_DIM,
+            max_pdf_dim: MAX_QUICKLOOK_PDF_DIM,
             max_text_bytes: (max_bytes as usize).clamp(MAX_TEXT_BYTES, 2 * 1024 * 1024),
             max_text_lines: MAX_TEXT_LINES.max(8000),
             max_hex_bytes: MAX_QUICKLOOK_HEX_BYTES,
@@ -115,6 +122,8 @@ pub enum PreviewData {
         orig_height: usize,
         tex_width: usize,
         tex_height: usize,
+        page_sizes: Vec<(u16, u16)>,
+        source_pdf_bytes: Option<Arc<Vec<u8>>>,
         rgba: Vec<u8>,
         total_bytes: u64,
     },

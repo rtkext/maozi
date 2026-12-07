@@ -19,9 +19,21 @@ pub(crate) fn is_cancelled(seq: u64, latest_seq: Option<&AtomicU64>) -> bool {
     latest_seq.is_some_and(|cur| cur.load(Ordering::Relaxed) != seq)
 }
 
-/// Loads a specific 1-based page of a PDF file for Quick Look page navigation.
+/// Loads a specific 1-based page of a PDF file (or paginated in-memory Office PDF) for Quick Look.
 pub async fn read_pdf_page_with_limits(
     path_str: &str,
+    page: usize,
+    seq: u64,
+    latest_seq: Option<Arc<AtomicU64>>,
+    limits: PreviewLimits,
+) -> Result<PreviewData> {
+    read_pdf_page_from_source(path_str, None, page, seq, latest_seq, limits).await
+}
+
+/// Loads `page` (1-based) from `source_pdf_bytes` if provided, or from disk `path_str`.
+pub async fn read_pdf_page_from_source(
+    path_str: &str,
+    source_pdf_bytes: Option<Arc<Vec<u8>>>,
     page: usize,
     seq: u64,
     latest_seq: Option<Arc<AtomicU64>>,
@@ -35,16 +47,27 @@ pub async fn read_pdf_page_with_limits(
     let meta = fs::metadata(path).with_context(|| format!("Cannot inspect {}", path.display()))?;
     let total_bytes = meta.len();
     let pdf_path = path.to_path_buf();
-    let pdf_dim = limits.max_image_dim;
+    let pdf_dim = limits.max_pdf_dim;
     if let Some(pdf_preview) = tokio::task::spawn_blocking(move || {
-        handlers::pdf::read_pdf_preview(
-            &pdf_path,
-            page,
-            total_bytes,
-            seq,
-            latest_seq.as_deref(),
-            pdf_dim,
-        )
+        if let Some(bytes) = source_pdf_bytes {
+            handlers::pdf::read_pdf_bytes_preview(
+                bytes,
+                page,
+                total_bytes,
+                seq,
+                latest_seq.as_deref(),
+                pdf_dim,
+            )
+        } else {
+            handlers::pdf::read_pdf_preview(
+                &pdf_path,
+                page,
+                total_bytes,
+                seq,
+                latest_seq.as_deref(),
+                pdf_dim,
+            )
+        }
     })
     .await
     .context("PDF preview worker panicked")?
@@ -115,7 +138,7 @@ pub async fn read_preview_with_limits(
     if glaza_platform::is_pdf_path(path) {
         let pdf_path = path.to_path_buf();
         let latest_owned = latest_seq.clone();
-        let pdf_dim = limits.max_image_dim;
+        let pdf_dim = limits.max_pdf_dim;
         if let Some(pdf_preview) = tokio::task::spawn_blocking(move || {
             handlers::pdf::read_pdf_preview(
                 &pdf_path,
@@ -191,7 +214,7 @@ pub async fn read_preview_with_limits(
         let latest_owned = latest_seq.clone();
         let doc_bytes = limits.max_text_bytes;
         let doc_lines = limits.max_text_lines;
-        let doc_dim = limits.max_image_dim;
+        let doc_dim = limits.max_pdf_dim;
         if let Some(doc_preview) = tokio::task::spawn_blocking(move || {
             handlers::office::read_office_preview(
                 &office_path,

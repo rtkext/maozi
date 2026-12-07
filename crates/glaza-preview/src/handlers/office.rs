@@ -1,10 +1,14 @@
-//! Office document preview handler (text/table extraction with visual thumbnail fallback).
+//! Office document preview handler (native multi-page PDF pagination, text/table extraction, thumbnail fallback).
 
-use crate::{loader::is_cancelled, model::PreviewData};
+use crate::{handlers::pdf::read_pdf_bytes_preview, loader::is_cancelled, model::PreviewData};
 use glaza_platform::{OfficePreviewContent, extract_office_preview};
-use std::{path::Path, sync::atomic::AtomicU64};
+use std::{
+    path::Path,
+    sync::{Arc, atomic::AtomicU64},
+};
 
-/// Extracts readable text/tables (`PreviewData::Document`) or a cover thumbnail (`PreviewData::Image`).
+/// Extracts formatted paginated PDF (`doc/docx/rtf/odt`), readable text/tables (`PreviewData::Document`),
+/// or a cover thumbnail (`PreviewData::Image`).
 pub fn read_office_preview(
     path: &Path,
     total_bytes: u64,
@@ -23,6 +27,9 @@ pub fn read_office_preview(
     }
 
     match extracted {
+        OfficePreviewContent::PdfBytes { pdf_bytes } => {
+            read_pdf_bytes_preview(Arc::new(pdf_bytes), 1, total_bytes, seq, latest_seq, max_dim)
+        }
         OfficePreviewContent::Text {
             format_label,
             content,
