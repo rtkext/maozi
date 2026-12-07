@@ -75,6 +75,23 @@ pub(crate) fn paint_entry_icon(
         t.red
     } else if matches!(
         ext.as_str(),
+        "doc"
+            | "docx"
+            | "rtf"
+            | "odt"
+            | "xls"
+            | "xlsx"
+            | "ods"
+            | "ppt"
+            | "pptx"
+            | "odp"
+            | "pages"
+            | "numbers"
+            | "key"
+    ) {
+        t.cyan
+    } else if matches!(
+        ext.as_str(),
         "mp4"
             | "m4v"
             | "mov"

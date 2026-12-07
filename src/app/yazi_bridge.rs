@@ -926,6 +926,11 @@ impl GlazaApp {
                 truncated: true,
                 total_bytes,
                 ..
+            }
+            | PreviewData::Document {
+                truncated: true,
+                total_bytes,
+                ..
             } => *total_bytes <= limits.max_text_bytes as u64,
             _ => true,
         };

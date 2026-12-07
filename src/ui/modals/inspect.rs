@@ -775,6 +775,34 @@ fn draw_quick_look_readonly(mc: &mut ModalCtx<'_>, ui: &mut Ui, ql: &QuickLookSt
                     ui.label(RichText::new(line).monospace().size(12.5).color(t.text));
                 }
             }
+            PreviewData::Document {
+                format,
+                content,
+                lines,
+                truncated,
+                ..
+            } => {
+                ui.horizontal(|ui| {
+                    draw_pill(ui, &format!("{format} · {lines} lines"), t.elevated_bg, t.cyan);
+                    if *truncated {
+                        draw_pill(ui, "TRUNCATED", t.elevated_bg, t.amber);
+                    }
+                    if ui.small_button("Copy Text").clicked() {
+                        mc.ctx.copy_text(content.clone());
+                        mc.app.show_toast("Copied document text", false);
+                    }
+                });
+                ui.add_space(6.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(content.as_str())
+                            .monospace()
+                            .size(12.5)
+                            .color(t.text),
+                    )
+                    .selectable(true),
+                );
+            }
             PreviewData::Image { .. }
             | PreviewData::Video { .. }
             | PreviewData::Pdf { .. }

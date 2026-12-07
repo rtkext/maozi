@@ -186,6 +186,30 @@ pub async fn read_preview_with_limits(
         });
     }
 
+    if glaza_platform::is_office_path(path) {
+        let office_path = path.to_path_buf();
+        let latest_owned = latest_seq.clone();
+        let doc_bytes = limits.max_text_bytes;
+        let doc_lines = limits.max_text_lines;
+        let doc_dim = limits.max_image_dim;
+        if let Some(doc_preview) = tokio::task::spawn_blocking(move || {
+            handlers::office::read_office_preview(
+                &office_path,
+                total_bytes,
+                seq,
+                latest_owned.as_deref(),
+                doc_bytes,
+                doc_lines,
+                doc_dim,
+            )
+        })
+        .await
+        .context("Office preview worker panicked")?
+        {
+            return Ok(doc_preview);
+        }
+    }
+
     if is_cancelled(seq, latest_seq.as_deref()) {
         return Ok(PreviewData::Cancelled);
     }

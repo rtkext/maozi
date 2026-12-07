@@ -163,6 +163,14 @@ fn draw_preview_header(
                         format_size(*total_bytes)
                     )
                 }
+                PreviewData::Document {
+                    format,
+                    lines,
+                    total_bytes,
+                    ..
+                } => {
+                    format!("{format} · {lines} lines · {}", format_size(*total_bytes))
+                }
                 PreviewData::Archive {
                     format,
                     total_bytes,
@@ -261,6 +269,9 @@ fn draw_preview_header(
                     }
                     PreviewData::Plugin { lines, .. } if ui.small_button("Copy").clicked() => {
                         copy_text_opt = Some(lines.join("\n"));
+                    }
+                    PreviewData::Document { content, .. } if ui.small_button("Copy").clicked() => {
+                        copy_text_opt = Some(content.clone());
                     }
                     PreviewData::Binary { bytes, .. }
                         if !bytes.is_empty() && ui.small_button("Copy Hex").clicked() =>
@@ -546,6 +557,52 @@ fn draw_preview_body(
                         ),
                         t,
                     );
+                }
+                PreviewData::Document {
+                    format,
+                    total_bytes,
+                    truncated,
+                    ..
+                } => {
+                    body_ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(format!("{format} DOCUMENT · {}", format_size(*total_bytes)))
+                                .monospace()
+                                .size(10.5)
+                                .strong()
+                                .color(t.cyan),
+                        );
+                        if *truncated {
+                            ui.label(
+                                RichText::new("(truncated)")
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(t.amber),
+                            );
+                        }
+                    });
+                    let shown = (*rendered_lines).min(lines_cache.len());
+                    let row_h = 18.0;
+                    ScrollArea::both()
+                        .id_salt("preview_office_doc_scroll")
+                        .auto_shrink([false, false])
+                        .show_rows(body_ui, row_h, shown, |ui, range| {
+                            for idx in range {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(8.0);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&lines_cache[idx])
+                                                .monospace()
+                                                .size(t.mono_size)
+                                                .color(t.text),
+                                        )
+                                        .selectable(true),
+                                    );
+                                });
+                            }
+                        });
                 }
                 PreviewData::Archive {
                     format,

@@ -307,5 +307,34 @@ mod tests {
                 other => panic!("expected PDF page 2 preview, got {other:?}"),
             }
         }
+
+        // Office RTF/DOCX preview + metadata extraction
+        let rtf_path = dir.join("brief.rtf");
+        fs::write(
+            &rtf_path,
+            r#"{\rtf1\ansi\deff0 {\fonttbl {\f0 Helvetica;}}\f0\fs24 Office Summary Line\par Detail row}"#,
+        )
+        .unwrap();
+        if cfg!(target_os = "macos") {
+            let rtf_meta = read_metadata(rtf_path.to_str().unwrap(), None).unwrap();
+            assert!(
+                rtf_meta
+                    .document_rows
+                    .iter()
+                    .any(|(k, v)| k == "DOCUMENT" && v.contains("RTF"))
+            );
+            match read_preview(rtf_path.to_str().unwrap(), false, 1, Some(Arc::clone(&seq)))
+                .await
+                .unwrap()
+            {
+                PreviewData::Document {
+                    format, content, ..
+                } => {
+                    assert_eq!(format, "RTF");
+                    assert!(content.contains("Office Summary Line"));
+                }
+                other => panic!("expected Office Document preview, got {other:?}"),
+            }
+        }
     }
 }

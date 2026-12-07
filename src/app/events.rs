@@ -64,7 +64,8 @@ impl GlazaApp {
                             let (texture, approx_bytes) =
                                 upload_image_texture(ctx, &mut data, &texture_id);
                             let lines_cache = Arc::new(match &data {
-                                PreviewData::Text { content, .. } => {
+                                PreviewData::Text { content, .. }
+                                | PreviewData::Document { content, .. } => {
                                     let mut lines: Vec<String> =
                                         content.split('\n').map(str::to_owned).collect();
                                     if lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
@@ -415,7 +416,9 @@ fn upload_image_texture(
         );
     }
     match data {
-        PreviewData::Text { content, .. } => (None, content.len()),
+        PreviewData::Text { content, .. } | PreviewData::Document { content, .. } => {
+            (None, content.len())
+        }
         PreviewData::Plugin { lines, .. } => (None, lines.iter().map(|l| l.len() + 1).sum()),
         PreviewData::Binary { bytes, .. } => (None, bytes.len() + 512),
         _ => (None, 4096),
