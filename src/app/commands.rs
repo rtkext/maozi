@@ -221,7 +221,7 @@ impl GlazaApp {
                             .snapshot
                             .as_ref()
                             .map(|s| s.cwd.clone())
-                            .unwrap_or_else(|| "/".to_owned());
+                            .unwrap_or_else(glaza_platform::default_root_dir);
                         let hovered = self.workspace.panes[pane_id]
                             .hovered_entry()
                             .map(|e| e.path.clone());
@@ -441,8 +441,10 @@ impl GlazaApp {
                 }
             }
             ActionId::GoConfig => {
-                let target = self.expand_home_path("~/.config");
-                if Path::new(&target).is_dir() {
+                if let Some(dir) = glaza_platform::user_config_base_dir()
+                    && dir.is_dir()
+                {
+                    let target = dir.to_string_lossy().into_owned();
                     self.browse_pane(pane_id, Some(target), HistoryOp::Push, ctx);
                 }
             }
@@ -453,7 +455,12 @@ impl GlazaApp {
                 }
             }
             ActionId::GoRoot => {
-                self.browse_pane(pane_id, Some("/".to_owned()), HistoryOp::Push, ctx);
+                self.browse_pane(
+                    pane_id,
+                    Some(glaza_platform::default_root_dir()),
+                    HistoryOp::Push,
+                    ctx,
+                );
             }
             ActionId::EditPath => {
                 if let Some(cwd) = self.workspace.panes[pane_id]

@@ -721,7 +721,7 @@ impl GlazaApp {
             .snapshot
             .as_ref()
             .map(|s| s.cwd.clone())
-            .unwrap_or_else(|| "/".to_owned());
+            .unwrap_or_else(glaza_platform::default_root_dir);
         // If user configured a non-blocking [open] rule in yazi.toml, honor it; otherwise use OS default.
         let openers = self
             .yazi_config
@@ -800,7 +800,7 @@ impl GlazaApp {
             .snapshot
             .as_ref()
             .map(|s| s.cwd.clone())
-            .unwrap_or_else(|| "/".to_owned());
+            .unwrap_or_else(glaza_platform::default_root_dir);
         let expanded = expand_yazi_command(&raw_cmd, hovered.as_deref(), &selected, &cwd);
         let task_id = self
             .tasks

@@ -5,7 +5,10 @@ use crate::plugins::{
 };
 use crate::toolbar::ToolbarConfig;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+};
 
 /// Supported `mgr.sort_by` keys accepted by Yazi and glaza.
 pub const SUPPORTED_SORT_KEYS: &[&str] = &[
@@ -359,6 +362,9 @@ pub struct GlazaConfig {
     pub plugins: GlazaPluginsConfig,
     #[serde(default, skip_serializing_if = "ToolbarConfig::is_default")]
     pub toolbar: ToolbarConfig,
+    /// Optional `[tools]` path overrides (`ffmpeg`, `ffprobe`, `yazi`, `ya`, `pdftoppm`, `fd`, `rg`, etc.).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tools: BTreeMap<String, String>,
     #[serde(skip)]
     pub keymap_mgr: KeymapMgrSection,
 }

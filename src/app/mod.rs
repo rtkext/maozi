@@ -116,6 +116,7 @@ impl GlazaApp {
         glaza_config: GlazaConfig,
     ) -> Self {
         let yazi_config = yazi_base_config.merged_with_glaza(&glaza_config);
+        glaza_platform::set_tool_overrides(&glaza_config.tools);
 
         let theme_mgr = ThemeManager::load_with_config(&glaza_config);
         apply_to_egui(&theme_mgr.theme, ctx, true);
@@ -274,6 +275,7 @@ impl GlazaApp {
             None => GlazaConfig::load_from_env(),
         };
         self.yazi_config = self.yazi_base_config.merged_with_glaza(&self.glaza_config);
+        glaza_platform::set_tool_overrides(&self.glaza_config.tools);
         self.keymap.reload(&self.yazi_base_config, &self.glaza_config);
         self.font_draft = self.glaza_config.ui.font_family.clone().unwrap_or_default();
         self.font_error = None;
@@ -298,7 +300,7 @@ impl GlazaApp {
             .as_ref()
             .map(|s| PathBuf::from(&s.cwd))
             .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_else(|| PathBuf::from("/"));
+            .unwrap_or_else(|| PathBuf::from(glaza_platform::default_root_dir()));
         self.client = None;
         self.session = None;
         self.plugin_init_error = None;
@@ -351,10 +353,15 @@ impl GlazaApp {
     pub(crate) fn expand_home_path(&self, raw: &str) -> String {
         let trimmed = raw.trim();
         if trimmed == "~" {
-            self.home_dir.clone().unwrap_or_else(|| "/".to_owned())
-        } else if let Some(rest) = trimmed.strip_prefix("~/") {
+            self.home_dir
+                .clone()
+                .unwrap_or_else(glaza_platform::default_root_dir)
+        } else if let Some(rest) = trimmed
+            .strip_prefix("~/")
+            .or_else(|| trimmed.strip_prefix("~\\"))
+        {
             match &self.home_dir {
-                Some(h) => format!("{h}/{rest}"),
+                Some(h) => PathBuf::from(h).join(rest).to_string_lossy().into_owned(),
                 None => trimmed.to_owned(),
             }
         } else {

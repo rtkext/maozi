@@ -11,7 +11,7 @@ use crate::types::{
 use serde::Deserialize;
 use std::{
     collections::HashMap,
-    env, fs,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -510,6 +510,7 @@ impl GlazaConfig {
             && self.preview.is_empty()
             && self.plugins.is_default()
             && self.toolbar.is_default()
+            && self.tools.is_empty()
     }
 
     /// Renders `config.toml` as a clean, documented TOML string.
@@ -607,26 +608,14 @@ fn format_toml_str_or_array(items: &[String]) -> String {
     }
 }
 
-/// Resolves Glaza's configuration directory from `GLAZA_CONFIG_HOME`, `XDG_CONFIG_HOME`, or `HOME`.
+/// Resolves Glaza's configuration directory via [`glaza_platform::glaza_config_dir`].
 pub fn discover_glaza_config_dir() -> Option<PathBuf> {
-    if let Some(p) = env::var_os("GLAZA_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(p));
-    }
-    if let Some(xdg) = env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(xdg).join("glaza"));
-    }
-    env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/glaza"))
+    glaza_platform::glaza_config_dir()
 }
 
-/// Resolves the Yazi configuration directory from `YAZI_CONFIG_HOME`, `XDG_CONFIG_HOME`, or `HOME`.
+/// Resolves the Yazi configuration directory via [`glaza_platform::yazi_config_dir`].
 pub fn discover_yazi_config_dir() -> Option<PathBuf> {
-    if let Some(p) = env::var_os("YAZI_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(p));
-    }
-    if let Some(xdg) = env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(xdg).join("yazi"));
-    }
-    env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/yazi"))
+    glaza_platform::yazi_config_dir()
 }
 
 /// Matches `text` against a glob `pattern` supporting `*`, `?`, `{a,b}` braces, and ASCII case-insensitive literals.

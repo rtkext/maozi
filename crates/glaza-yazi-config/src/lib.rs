@@ -134,6 +134,9 @@ prepend_keymap = [
         glaza.ui.theme = Some("yazi-auto".to_owned());
         glaza.keymap.mode = KeymapMode::StrictYazi;
         glaza.mgr.show_hidden = Some(true);
+        glaza
+            .tools
+            .insert("ffmpeg".to_owned(), "/custom/ffmpeg".to_owned());
         glaza.save_config_toml();
         assert!(glaza_dir.path().join("config.toml").is_file());
 
@@ -141,6 +144,10 @@ prepend_keymap = [
         assert_eq!(reloaded.ui.theme.as_deref(), Some("yazi-auto"));
         assert_eq!(reloaded.keymap.mode, KeymapMode::StrictYazi);
         assert_eq!(reloaded.mgr.show_hidden, Some(true));
+        assert_eq!(
+            reloaded.tools.get("ffmpeg").map(String::as_str),
+            Some("/custom/ffmpeg")
+        );
 
         let merged = yazi_cfg.merged_with_glaza(&reloaded);
         assert!(merged.mgr.show_hidden);

@@ -1,6 +1,6 @@
 use crate::client::Client;
 use anyhow::{Context, Result, bail, ensure};
-use glaza_platform::symlink_path;
+use glaza_platform::{find_tool, symlink_path, yazi_socket_temp_root};
 use glaza_yazi_config::YaziConfig;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::{
@@ -61,10 +61,8 @@ impl Session {
             .with_context(|| format!("Cannot open {}", cwd.display()))?;
         ensure!(cwd.is_dir(), "{} is not a directory.", cwd.display());
         let (yazi, ya) = find_binaries()?;
-        // Keep the DDS Unix socket path below macOS's length limit.
-        let home = tempfile::Builder::new()
-            .prefix("glaza-")
-            .tempdir_in("/tmp")?;
+        // Keep the DDS socket path concise on Unix and portable on Windows.
+        let home = yazi_socket_temp_root()?;
         let root = home.path();
         let config = root.join("config");
         fs::create_dir(&config)?;
@@ -318,36 +316,35 @@ impl Drop for Session {
     }
 }
 
-fn find_binaries() -> Result<(PathBuf, PathBuf)> {
-    let path = env::var_os("PATH").unwrap_or_default();
-    for dir in env::split_paths(&path).chain([
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ]) {
-        if !dir.is_absolute() {
-            continue;
-        }
-        let yazi = dir.join("yazi");
-        let ya = dir.join("ya");
-        if [&yazi, &ya].into_iter().all(|bin| {
-            bin.is_file()
-                && process::Command::new(bin)
-                    .arg("--version")
-                    .output()
-                    .is_ok_and(|out| {
-                        out.status.success()
-                            && String::from_utf8_lossy(&out.stdout).lines().any(|line| {
-                                line.trim()
-                                    .strip_prefix("Version:")
-                                    .and_then(|s| s.split_whitespace().next())
-                                    .is_some_and(is_supported_yazi_version)
-                            })
+fn is_valid_yazi_bin(bin: &Path) -> bool {
+    bin.is_file()
+        && process::Command::new(bin)
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| {
+                out.status.success()
+                    && String::from_utf8_lossy(&out.stdout).lines().any(|line| {
+                        line.trim()
+                            .strip_prefix("Version:")
+                            .and_then(|s| s.split_whitespace().next())
+                            .is_some_and(is_supported_yazi_version)
                     })
-        }) {
+            })
+}
+
+fn find_binaries() -> Result<(PathBuf, PathBuf)> {
+    let ya_name = format!("ya{}", env::consts::EXE_SUFFIX);
+    if let Some(yazi) = find_tool("yazi").filter(|p| is_valid_yazi_bin(p)) {
+        if let Some(sibling_ya) = yazi.parent().map(|d| d.join(&ya_name))
+            && is_valid_yazi_bin(&sibling_ya)
+        {
+            return Ok((yazi, sibling_ya));
+        }
+        if let Some(ya) = find_tool("ya").filter(|p| is_valid_yazi_bin(p)) {
             return Ok((yazi, ya));
         }
     }
-    bail!("Install yazi and ya >= {VERSION} in the same directory on PATH.")
+    bail!("Install yazi and ya >= {VERSION} on PATH (or configure [tools].yazi / [tools].ya).")
 }
 
 #[cfg(test)]
@@ -395,8 +392,10 @@ mod tests {
         let parent = refreshed.parent.as_deref().unwrap();
         assert_eq!(client.browse(Some(parent)).await.unwrap().cwd, initial.cwd);
 
+        #[cfg(unix)]
         let pid = session.child.process_id().unwrap();
         drop(session);
+        #[cfg(unix)]
         assert!(
             !Command::new("/bin/kill")
                 .args(["-0", &pid.to_string()])

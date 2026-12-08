@@ -1458,6 +1458,7 @@ dependencies = [
 name = "glaza-yazi-config"
 version = "0.1.0"
 dependencies = [
+ "glaza-platform",
  "serde",
  "tempfile",
  "toml",

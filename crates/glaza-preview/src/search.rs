@@ -176,29 +176,34 @@ pub async fn list_fzf_candidates(
     let dir = Path::new(dir_str);
     ensure!(dir.is_absolute() && dir.is_dir(), "Invalid search directory: {dir_str}");
 
-    let mut cmd = Command::new("fd");
-    cmd.arg("--color=never")
-        .arg("--max-results")
-        .arg(MAX_FZF_CANDIDATES.to_string());
-    if show_hidden {
-        cmd.arg("--hidden");
-    }
-    cmd.arg(".")
-        .arg(dir)
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
+    let results = if let Some(fd_bin) = glaza_platform::find_tool("fd") {
+        let mut cmd = Command::new(fd_bin);
+        cmd.arg("--color=never")
+            .arg("--max-results")
+            .arg(MAX_FZF_CANDIDATES.to_string());
+        if show_hidden {
+            cmd.arg("--hidden");
+        }
+        cmd.arg(".")
+            .arg(dir)
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
 
-    let mut results = if let Ok(Ok(out)) = time::timeout(Duration::from_secs(4), cmd.output()).await
-        && out.status.success()
-    {
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|line| !line.is_empty())
-            .map(result_from_path_line)
-            .collect()
+        if let Ok(Ok(out)) = time::timeout(Duration::from_secs(4), cmd.output()).await
+            && out.status.success()
+        {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|line| !line.is_empty())
+                .map(result_from_path_line)
+                .collect()
+        } else {
+            walk_search_name_with_limit(dir, "", show_hidden, MAX_FZF_CANDIDATES)
+        }
     } else {
         walk_search_name_with_limit(dir, "", show_hidden, MAX_FZF_CANDIDATES)
     };
+    let mut results = results;
 
     if sort_dir_first {
         results.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.path.cmp(&b.path)));
@@ -248,38 +253,40 @@ pub async fn search_by_name(
     query: &str,
     show_hidden: bool,
 ) -> Result<Vec<SearchResult>> {
-    for fixed in [false, true] {
-        let mut cmd = Command::new("fd");
-        cmd.arg("--color=never")
-            .arg("--max-results")
-            .arg(MAX_SEARCH_RESULTS.to_string());
-        if show_hidden {
-            cmd.arg("--hidden");
-        }
-        if fixed {
-            cmd.arg("--fixed-strings");
-        }
-        cmd.arg("--")
-            .arg(query)
-            .arg(dir)
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
+    if let Some(fd_bin) = glaza_platform::find_tool("fd") {
+        for fixed in [false, true] {
+            let mut cmd = Command::new(&fd_bin);
+            cmd.arg("--color=never")
+                .arg("--max-results")
+                .arg(MAX_SEARCH_RESULTS.to_string());
+            if show_hidden {
+                cmd.arg("--hidden");
+            }
+            if fixed {
+                cmd.arg("--fixed-strings");
+            }
+            cmd.arg("--")
+                .arg(query)
+                .arg(dir)
+                .stdin(Stdio::null())
+                .kill_on_drop(true);
 
-        if let Ok(Ok(out)) = time::timeout(Duration::from_secs(4), cmd.output()).await {
-            if out.status.success() {
-                let results = String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .filter(|line| !line.is_empty())
-                    .map(result_from_path_line)
-                    .collect();
-                return Ok(results);
+            if let Ok(Ok(out)) = time::timeout(Duration::from_secs(4), cmd.output()).await {
+                if out.status.success() {
+                    let results = String::from_utf8_lossy(&out.stdout)
+                        .lines()
+                        .filter(|line| !line.is_empty())
+                        .map(result_from_path_line)
+                        .collect();
+                    return Ok(results);
+                }
+                if !fixed && out.status.code() == Some(2) {
+                    // Invalid regex pattern: retry as literal substring like Yazi/fd fallback.
+                    continue;
+                }
             }
-            if !fixed && out.status.code() == Some(2) {
-                // Invalid regex pattern: retry as literal substring like Yazi/fd fallback.
-                continue;
-            }
+            break;
         }
-        break;
     }
 
     Ok(walk_search_name(dir, query, show_hidden))
@@ -291,56 +298,58 @@ pub async fn search_by_content(
     query: &str,
     show_hidden: bool,
 ) -> Result<Vec<SearchResult>> {
-    for fixed in [false, true] {
-        let mut cmd = Command::new("rg");
-        cmd.arg("--line-number")
-            .arg("--no-heading")
-            .arg("--color=never")
-            .arg("--smart-case")
-            .arg("--max-count=3");
-        if fixed {
-            cmd.arg("--fixed-strings");
-        }
-        if show_hidden {
-            cmd.arg("--hidden");
-        }
-        cmd.arg("--")
-            .arg(query)
-            .arg(dir)
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
+    if let Some(rg_bin) = glaza_platform::find_tool("rg") {
+        for fixed in [false, true] {
+            let mut cmd = Command::new(&rg_bin);
+            cmd.arg("--line-number")
+                .arg("--no-heading")
+                .arg("--color=never")
+                .arg("--smart-case")
+                .arg("--max-count=3");
+            if fixed {
+                cmd.arg("--fixed-strings");
+            }
+            if show_hidden {
+                cmd.arg("--hidden");
+            }
+            cmd.arg("--")
+                .arg(query)
+                .arg(dir)
+                .stdin(Stdio::null())
+                .kill_on_drop(true);
 
-        if let Ok(Ok(out)) = time::timeout(Duration::from_secs(5), cmd.output()).await {
-            if out.status.success() || out.status.code() == Some(1) {
-                let mut results = Vec::new();
-                for line in String::from_utf8_lossy(&out.stdout).lines() {
-                    if results.len() >= MAX_SEARCH_RESULTS {
-                        break;
+            if let Ok(Ok(out)) = time::timeout(Duration::from_secs(5), cmd.output()).await {
+                if out.status.success() || out.status.code() == Some(1) {
+                    let mut results = Vec::new();
+                    for line in String::from_utf8_lossy(&out.stdout).lines() {
+                        if results.len() >= MAX_SEARCH_RESULTS {
+                            break;
+                        }
+                        if let Some((file_part, rest)) = line.split_once(':')
+                            && let Some((line_no_str, snippet)) = rest.split_once(':')
+                        {
+                            let p = Path::new(file_part);
+                            let name = p
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| file_part.to_owned());
+                            results.push(SearchResult {
+                                path: file_part.to_owned(),
+                                name,
+                                dir: false,
+                                line: line_no_str.parse::<usize>().ok(),
+                                snippet: Some(snippet.trim().chars().take(160).collect()),
+                            });
+                        }
                     }
-                    if let Some((file_part, rest)) = line.split_once(':')
-                        && let Some((line_no_str, snippet)) = rest.split_once(':')
-                    {
-                        let p = Path::new(file_part);
-                        let name = p
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| file_part.to_owned());
-                        results.push(SearchResult {
-                            path: file_part.to_owned(),
-                            name,
-                            dir: false,
-                            line: line_no_str.parse::<usize>().ok(),
-                            snippet: Some(snippet.trim().chars().take(160).collect()),
-                        });
-                    }
+                    return Ok(results);
                 }
-                return Ok(results);
+                if !fixed && out.status.code() == Some(2) {
+                    continue;
+                }
             }
-            if !fixed && out.status.code() == Some(2) {
-                continue;
-            }
+            break;
         }
-        break;
     }
 
     Ok(walk_search_content(dir, query, show_hidden))
