@@ -75,7 +75,7 @@ pub fn render_pdf_page_png_fallback(
     page_1based: usize,
     max_dim: u32,
 ) -> Option<Vec<u8>> {
-    let pdftoppm = find_tool_bin("pdftoppm")?;
+    let pdftoppm = crate::tools::find_tool("pdftoppm")?;
     let dir = tempfile::tempdir().ok()?;
     let prefix = dir.path().join("page");
     let page_str = page_1based.max(1).to_string();
@@ -115,21 +115,6 @@ pub fn read_pdf_metadata_rows(path: &Path) -> Vec<(String, String)> {
         let _ = path;
         Vec::new()
     }
-}
-
-fn find_tool_bin(name: &str) -> Option<std::path::PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    for dir in std::env::split_paths(&path).chain([
-        std::path::PathBuf::from("/opt/homebrew/bin"),
-        std::path::PathBuf::from("/usr/local/bin"),
-        std::path::PathBuf::from("/usr/bin"),
-    ]) {
-        let cand = dir.join(name);
-        if cand.is_file() {
-            return Some(cand);
-        }
-    }
-    None
 }
 
 #[cfg(target_os = "macos")]

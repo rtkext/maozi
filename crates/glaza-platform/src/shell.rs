@@ -1,12 +1,14 @@
 //! Asynchronous external shell, zoxide, and `file` inspection helpers.
 
+use crate::{env::build_shell_command, tools::find_tool};
 use anyhow::{Context, Result, ensure};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{process::Command, time};
 
 /// Queries `zoxide query -l` and returns up to 500 non-empty directory paths.
 pub async fn query_zoxide() -> Result<Vec<String>> {
-    let output = Command::new("zoxide")
+    let zoxide = find_tool("zoxide").context("zoxide is not installed or not on PATH")?;
+    let output = Command::new(zoxide)
         .args(["query", "-l"])
         .stdin(Stdio::null())
         .output()
@@ -26,12 +28,9 @@ pub async fn query_zoxide() -> Result<Vec<String>> {
         .collect())
 }
 
-/// Executes `cmd` via `sh -c` in `cwd`, returning `(exit_code, combined_output)` capped at 64 KiB.
+/// Executes `cmd` via the host platform shell in `cwd`, returning `(exit_code, combined_output)` capped at 64 KiB.
 pub async fn run_shell_command(cmd: &str, cwd: &Path) -> Result<(i32, String)> {
-    let output = Command::new("sh")
-        .arg("-c")
-        .arg(cmd)
-        .current_dir(cwd)
+    let output = build_shell_command(cmd, cwd)
         .stdin(Stdio::null())
         .output()
         .await
@@ -54,9 +53,10 @@ pub async fn run_shell_command(cmd: &str, cwd: &Path) -> Result<(i32, String)> {
 
 /// Runs `file <flag> -- <path>` with a 600ms timeout and returns its trimmed stdout if non-empty.
 pub async fn describe_file_with_tool(path: &Path, flag: &str) -> Option<String> {
+    let file_bin = find_tool("file")?;
     let out = time::timeout(
         Duration::from_millis(600),
-        Command::new("file")
+        Command::new(file_bin)
             .arg(flag)
             .arg("--")
             .arg(path)

@@ -527,7 +527,10 @@ fn qlmanage_office_thumbnail(path: &Path, max_dim: u32) -> Option<Vec<u8>> {
 }
 
 fn unzip_list_members(path: &Path) -> Vec<String> {
-    let Ok(out) = std::process::Command::new("unzip")
+    let Some(unzip) = crate::tools::find_tool("unzip") else {
+        return Vec::new();
+    };
+    let Ok(out) = std::process::Command::new(unzip)
         .arg("-Z1")
         .arg(path)
         .stdin(Stdio::null())
@@ -548,7 +551,8 @@ fn unzip_list_members(path: &Path) -> Vec<String> {
 }
 
 fn unzip_member_utf8(path: &Path, member: &str) -> Option<String> {
-    let out = std::process::Command::new("unzip")
+    let unzip = crate::tools::find_tool("unzip")?;
+    let out = std::process::Command::new(unzip)
         .arg("-p")
         .arg(path)
         .arg(member)

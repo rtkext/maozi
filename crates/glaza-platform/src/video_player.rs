@@ -1,6 +1,6 @@
 //! Cross-platform streaming video/audio player backed by `ffmpeg`/`ffprobe` and `cpal`.
 
-use crate::media::find_tool_bin;
+use crate::tools::find_tool;
 use anyhow::{Context, Result, anyhow};
 use cpal::{
     SampleFormat, SizedSample, StreamConfig,
@@ -57,7 +57,7 @@ pub fn scaled_even_dimensions(orig_w: usize, orig_h: usize, max_dim: u32) -> (us
 
 /// Probes source dimensions, FPS, duration, and audio presence using `ffprobe`.
 pub fn probe_video_stream(path: &Path, max_dim: u32) -> Result<VideoStreamMeta> {
-    let ffprobe = find_tool_bin("ffprobe").ok_or_else(|| anyhow!("ffprobe binary not found"))?;
+    let ffprobe = find_tool("ffprobe").ok_or_else(|| anyhow!("ffprobe binary not found"))?;
     let out = Command::new(ffprobe)
         .args([
             "-v",
@@ -251,7 +251,7 @@ impl PlatformVideoPlayer {
     /// Probes `path` and prepares a paused player ready at timestamp `0.0`.
     pub fn open(path: &Path, max_dim: u32) -> Result<Self> {
         let ffmpeg_bin =
-            find_tool_bin("ffmpeg").ok_or_else(|| anyhow!("ffmpeg binary not found"))?;
+            find_tool("ffmpeg").ok_or_else(|| anyhow!("ffmpeg binary not found"))?;
         let meta = probe_video_stream(path, max_dim)?;
         Ok(Self {
             path: path.to_path_buf(),
@@ -809,7 +809,7 @@ duration=12.500000
 
     #[test]
     fn streams_synthetic_ffmpeg_video_with_play_pause_and_seek() {
-        let Some(ffmpeg) = find_tool_bin("ffmpeg") else {
+        let Some(ffmpeg) = find_tool("ffmpeg") else {
             return;
         };
         let dir = std::env::temp_dir().join(format!("glaza-video-test-{}", std::process::id()));

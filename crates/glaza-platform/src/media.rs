@@ -236,21 +236,6 @@ fn gcd_usize(mut a: usize, mut b: usize) -> usize {
     a.max(1)
 }
 
-pub(crate) fn find_tool_bin(name: &str) -> Option<std::path::PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    for dir in std::env::split_paths(&path).chain([
-        std::path::PathBuf::from("/opt/homebrew/bin"),
-        std::path::PathBuf::from("/usr/local/bin"),
-        std::path::PathBuf::from("/usr/bin"),
-    ]) {
-        let cand = dir.join(name);
-        if cand.is_file() {
-            return Some(cand);
-        }
-    }
-    None
-}
-
 #[cfg(target_os = "macos")]
 fn qlmanage_thumbnail_png(path: &Path, max_dim: u32) -> Option<Vec<u8>> {
     let dir = tempfile::tempdir().ok()?;
@@ -288,7 +273,7 @@ fn qlmanage_thumbnail_png(path: &Path, max_dim: u32) -> Option<Vec<u8>> {
 
 /// Rasterizes an SVG file to PNG bytes (`rsvg-convert` preferred, `qlmanage -t` fallback on macOS).
 pub fn render_svg_to_png_bytes(path: &Path, max_dim: u32) -> Option<Vec<u8>> {
-    if let Some(rsvg) = find_tool_bin("rsvg-convert")
+    if let Some(rsvg) = crate::tools::find_tool("rsvg-convert")
         && let Ok(out) = std::process::Command::new(rsvg)
             .args([
                 "-a",
@@ -373,7 +358,7 @@ pub fn read_svg_metadata_rows(path: &Path) -> Vec<(String, String)> {
 
 /// Extracts the first video frame as PNG bytes (`ffmpeg` preferred, `qlmanage -t` fallback on macOS).
 pub fn extract_video_first_frame_png(path: &Path, max_dim: u32) -> Option<Vec<u8>> {
-    if let Some(ffmpeg) = find_tool_bin("ffmpeg") {
+    if let Some(ffmpeg) = crate::tools::find_tool("ffmpeg") {
         let vf = format!(
             "scale='if(gte(iw,ih),min({max_dim},iw),-1)':'if(lt(iw,ih),min({max_dim},ih),-1)'"
         );
@@ -599,7 +584,7 @@ pub fn parse_ffprobe_output(text: &str) -> VideoProbe {
 
 /// Probes video dimensions, codec, duration, and metadata rows using `ffprobe`.
 pub fn read_video_probe(path: &Path) -> Option<VideoProbe> {
-    let ffprobe = find_tool_bin("ffprobe")?;
+    let ffprobe = crate::tools::find_tool("ffprobe")?;
     let out = std::process::Command::new(ffprobe)
         .args([
             "-v",

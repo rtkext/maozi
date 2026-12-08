@@ -3,6 +3,7 @@
 
 pub mod archive;
 pub mod document;
+pub mod env;
 pub mod fonts;
 pub mod fs_meta;
 pub mod launch;
@@ -11,6 +12,7 @@ pub mod media;
 pub mod office;
 pub mod quicklook;
 pub mod shell;
+pub mod tools;
 pub mod video_player;
 
 pub use archive::{
@@ -24,6 +26,10 @@ pub use document::{
 pub use fonts::{
     DiscoveredFont, discover_system_fonts, is_valid_sfnt_font_bytes, read_validated_font_bytes,
     resolve_and_validate_font,
+};
+pub use env::{
+    build_shell_command, default_root_dir, expand_home_path, glaza_config_dir, shell_quote,
+    user_config_base_dir, user_home_dir, yazi_config_dir, yazi_socket_temp_root,
 };
 pub use fs_meta::{
     default_app_for_path, file_identity, format_system_time_meta, format_unix_perms,
@@ -46,6 +52,7 @@ pub use office::{
 };
 pub use quicklook::{QuickLookHandle, toggle_quick_look};
 pub use shell::{describe_file_with_tool, query_zoxide, run_shell_command};
+pub use tools::{find_tool, find_tool_with_overrides, set_tool_overrides};
 pub use video_player::{
     PlatformVideoPlayer, VideoFrame, VideoStreamMeta, probe_video_stream, scaled_even_dimensions,
 };

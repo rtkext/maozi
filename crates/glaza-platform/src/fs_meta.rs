@@ -1,19 +1,19 @@
 //! Filesystem, time, permission, and default-application metadata helpers.
 
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Returns the user's `HOME` directory path as a UTF-8 lossy string.
+/// Returns the user's home directory path as a UTF-8 lossy string.
 pub fn home_directory() -> Option<String> {
-    env::var_os("HOME").map(|h| PathBuf::from(h).to_string_lossy().into_owned())
+    crate::env::user_home_dir().map(|h| h.to_string_lossy().into_owned())
 }
 
-/// Returns the user's `.Trash` directory path if `HOME` is set.
+/// Returns the user's `.Trash` directory path if home directory is resolved.
 pub fn trash_directory() -> Option<PathBuf> {
-    env::var_os("HOME").map(|h| PathBuf::from(h).join(".Trash"))
+    crate::env::user_home_dir().map(|h| h.join(".Trash"))
 }
 
 /// Returns the `(dev, ino)` identity of `path` using `symlink_metadata`, or `None` on non-Unix platforms.
