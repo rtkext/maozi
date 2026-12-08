@@ -88,6 +88,38 @@ pub fn format_system_time_meta(st: SystemTime) -> String {
     format!("{d:02}.{mo:02}.{yr:04}, {hours:02}:{m:02}")
 }
 
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - i64::from(m <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[allow(dead_code)]
+fn tm_pair_offset_secs(local_ymd_hms: [i32; 6], utc_ymd_hms: [i32; 6]) -> i64 {
+    let local_days = days_from_civil(
+        i64::from(local_ymd_hms[0]),
+        i64::from(local_ymd_hms[1]),
+        i64::from(local_ymd_hms[2]),
+    );
+    let utc_days = days_from_civil(
+        i64::from(utc_ymd_hms[0]),
+        i64::from(utc_ymd_hms[1]),
+        i64::from(utc_ymd_hms[2]),
+    );
+    let local_secs = local_days * 86_400
+        + i64::from(local_ymd_hms[3]) * 3600
+        + i64::from(local_ymd_hms[4]) * 60
+        + i64::from(local_ymd_hms[5]);
+    let utc_secs = utc_days * 86_400
+        + i64::from(utc_ymd_hms[3]) * 3600
+        + i64::from(utc_ymd_hms[4]) * 60
+        + i64::from(utc_ymd_hms[5]);
+    local_secs - utc_secs
+}
+
 /// Returns the local timezone offset from GMT in seconds at `unix_secs`.
 #[cfg(target_os = "macos")]
 pub fn local_gmt_offset_secs(unix_secs: i64) -> i64 {
@@ -111,8 +143,78 @@ pub fn local_gmt_offset_secs(unix_secs: i64) -> i64 {
     }
 }
 
-/// Returns `0` (UTC) on non-macOS platforms.
-#[cfg(not(target_os = "macos"))]
+/// Returns the local timezone offset from GMT in seconds using POSIX `localtime_r`/`gmtime_r`.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn local_gmt_offset_secs(unix_secs: i64) -> i64 {
+    unsafe extern "C" {
+        fn tzset();
+        fn localtime_r(timep: *const i64, result: *mut i32) -> *mut i32;
+        fn gmtime_r(timep: *const i64, result: *mut i32) -> *mut i32;
+    }
+    // Over-sized buffer guarantees enough space for `struct tm` (including glibc/musl trailing fields).
+    let mut local_tm = [0i32; 32];
+    let mut utc_tm = [0i32; 32];
+    let t = unix_secs;
+    unsafe {
+        tzset();
+        if localtime_r(&t, local_tm.as_mut_ptr()).is_null()
+            || gmtime_r(&t, utc_tm.as_mut_ptr()).is_null()
+        {
+            return 0;
+        }
+    }
+    // First 6 POSIX `struct tm` `c_int` fields: [tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year].
+    let local_ymd_hms = [
+        local_tm[5] + 1900,
+        local_tm[4] + 1,
+        local_tm[3],
+        local_tm[2],
+        local_tm[1],
+        local_tm[0],
+    ];
+    let utc_ymd_hms = [
+        utc_tm[5] + 1900,
+        utc_tm[4] + 1,
+        utc_tm[3],
+        utc_tm[2],
+        utc_tm[1],
+        utc_tm[0],
+    ];
+    tm_pair_offset_secs(local_ymd_hms, utc_ymd_hms)
+}
+
+/// Returns the current local timezone offset from GMT in seconds using Win32 `GetTimeZoneInformation`.
+#[cfg(windows)]
+pub fn local_gmt_offset_secs(_unix_secs: i64) -> i64 {
+    #[repr(C)]
+    struct SystemTime {
+        _fields: [u16; 8],
+    }
+    #[repr(C)]
+    struct TimeZoneInformation {
+        bias: i32,
+        standard_name: [u16; 32],
+        standard_date: SystemTime,
+        standard_bias: i32,
+        daylight_name: [u16; 32],
+        daylight_date: SystemTime,
+        daylight_bias: i32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetTimeZoneInformation(lp_time_zone_information: *mut TimeZoneInformation) -> u32;
+    }
+    let mut tz: TimeZoneInformation = unsafe { std::mem::zeroed() };
+    let state = unsafe { GetTimeZoneInformation(&mut tz) };
+    let extra = if state == 2 {
+        tz.daylight_bias
+    } else {
+        tz.standard_bias
+    };
+    -i64::from(tz.bias + extra) * 60
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn local_gmt_offset_secs(_unix_secs: i64) -> i64 {
     0
 }
@@ -206,8 +308,22 @@ pub fn symlink_path(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::file_identity;
+    use super::{file_identity, local_gmt_offset_secs, tm_pair_offset_secs};
     use std::fs;
+
+    #[test]
+    fn computes_timezone_offsets_across_day_boundaries() {
+        assert_eq!(
+            tm_pair_offset_secs([2026, 3, 1, 1, 30, 0], [2026, 2, 28, 22, 30, 0]),
+            3 * 3600
+        );
+        assert_eq!(
+            tm_pair_offset_secs([2025, 12, 31, 19, 0, 0], [2026, 1, 1, 0, 0, 0]),
+            -5 * 3600
+        );
+        let offset = local_gmt_offset_secs(1_760_000_000);
+        assert!((-12 * 3600..=14 * 3600).contains(&offset));
+    }
 
     #[cfg(unix)]
     #[test]

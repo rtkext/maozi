@@ -37,7 +37,7 @@ pub struct DiscoveredFont {
 /// Standard OS font directories searched in priority order (user fonts first).
 pub fn standard_font_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    let home = env::var_os("HOME").map(PathBuf::from);
+    let home = crate::env::user_home_dir();
     if cfg!(target_os = "macos") {
         if let Some(h) = &home {
             dirs.push(h.join("Library/Fonts"));
@@ -45,6 +45,20 @@ pub fn standard_font_dirs() -> Vec<PathBuf> {
         dirs.push(PathBuf::from("/Library/Fonts"));
         dirs.push(PathBuf::from("/System/Library/Fonts"));
         dirs.push(PathBuf::from("/System/Library/Fonts/Supplemental"));
+    } else if cfg!(target_os = "windows") {
+        if let Some(local_app_data) = env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            dirs.push(
+                PathBuf::from(local_app_data)
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Fonts"),
+            );
+        }
+        let windir = env::var_os("WINDIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        dirs.push(windir.join("Fonts"));
     } else {
         if let Some(h) = &home {
             dirs.push(h.join(".local/share/fonts"));
@@ -190,13 +204,24 @@ pub fn discover_system_fonts() -> Vec<DiscoveredFont> {
     out
 }
 
-fn expand_tilde_path(raw: &str) -> PathBuf {
-    if let Some(rest) = raw.strip_prefix("~/")
-        && let Some(home) = env::var_os("HOME")
-    {
-        return PathBuf::from(home).join(rest);
+/// Discovers and reads the bytes of a preferred installed monospace font across OS font dirs.
+pub fn find_default_monospace_font_bytes() -> Option<Vec<u8>> {
+    for font in discover_system_fonts() {
+        let lower = font.name.to_ascii_lowercase();
+        let norm = normalize_font_key(&font.name);
+        if PREFERRED_FONT_PREFIXES
+            .iter()
+            .any(|prefix| lower.starts_with(prefix) || norm.starts_with(&prefix.replace(' ', "")))
+            && let Ok(bytes) = read_validated_font_bytes(&font.path)
+        {
+            return Some(bytes);
+        }
     }
-    PathBuf::from(raw)
+    None
+}
+
+fn expand_tilde_path(raw: &str) -> PathBuf {
+    crate::env::expand_home_path(raw)
 }
 
 fn looks_like_explicit_font_path(spec: &str) -> bool {

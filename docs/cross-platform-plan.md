@@ -28,19 +28,19 @@ transition layer : crates/glaza-platform  ──►  {macos, linux, windows} bac
 
 ## Wave 1 — Foundation: `ToolResolver`, OS Paths/Shell Env, Timezone & Fonts (No new crates)
 
-- [ ] **1.1 Unified `ToolResolver` (`crates/glaza-platform/src/tools.rs`)**
+- [x] **1.1 Unified `ToolResolver` (`crates/glaza-platform/src/tools.rs`)**
   - `ToolOverrides` map + `GLAZA_TOOL_<NAME>` env override -> `PATH` search respecting `EXE_SUFFIX`/`PATHEXT` (`.exe`, `.cmd`, `.bat` on Windows) -> OS standard install locations (Homebrew, `/usr/local/bin`, `/usr/bin`, `~/.local/bin`, `Program Files`, WinGet, Scoop).
   - Deduplicate `find_tool_bin` from `document.rs` and `media.rs`; route `ffmpeg`, `ffprobe`, `pdftoppm`, `rsvg-convert`, `unzip`, `zipinfo`, `tar`, `7zz`/`7z`, `file`, `zoxide`, `fd`, `rg`, `yazi`, `ya` through `tools::find_tool`.
-- [ ] **1.2 Unified OS Paths & Shell (`crates/glaza-platform/src/env.rs`)**
+- [x] **1.2 Unified OS Paths & Shell (`crates/glaza-platform/src/env.rs`)**
   - `user_home_dir()`, `user_config_base_dir()`, `glaza_config_dir()`, `yazi_config_dir()` (XDG on Unix; `%APPDATA%` + `%USERPROFILE%` on Windows).
   - `yazi_socket_temp_root()` (short `/tmp` root on Unix for `AF_UNIX` path-length limits, `std::env::temp_dir()` on Windows).
   - `default_root_dir()`, `expand_home_path()`, `shell_quote()`, `run_shell_command()` (POSIX `sh -c` vs Windows `pwsh`/`cmd`).
-- [ ] **1.3 Remove Platform Leaks from `internal core` & App Shell**
+- [x] **1.3 Remove Platform Leaks from `internal core` & App Shell**
   - Add `[tools]` override map to `GlazaConfig` (`glaza-yazi-config`).
   - Connect `glaza-yazi-config` -> `glaza-platform` (keeping acyclic DAG) so `discover_*_config_dir` and `expand_yazi_command` delegate to `glaza_platform::env`.
   - Migrate `glaza-yazi/src/session.rs` (`find_binaries`, `tempdir_in`) and `glaza-preview/src/search.rs` (`fd`, `rg`) to `glaza-platform`.
   - Replace hardcoded `"/"` / `"~/.config"` fallbacks in `src/app/{commands,yazi_bridge}.rs` with `glaza_platform::env`.
-- [ ] **1.4 Non-macOS Metadata Timezone & Font Discovery**
+- [x] **1.4 Non-macOS Metadata Timezone & Font Discovery**
   - Implement `local_gmt_offset_secs` for Linux/Unix (`localtime_r` `tm_gmtoff`) and Windows (`GetTimeZoneInformation`) instead of returning UTC `0`.
   - Extend `crates/glaza-platform/src/fonts.rs` with Windows font directories (`%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts`) and cross-platform home expansion.
 

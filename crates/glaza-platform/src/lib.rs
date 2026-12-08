@@ -24,8 +24,8 @@ pub use document::{
     render_pdf_page_png_fallback, render_pdf_page_rgba, render_pdf_page_rgba_from_bytes,
 };
 pub use fonts::{
-    DiscoveredFont, discover_system_fonts, is_valid_sfnt_font_bytes, read_validated_font_bytes,
-    resolve_and_validate_font,
+    DiscoveredFont, discover_system_fonts, find_default_monospace_font_bytes,
+    is_valid_sfnt_font_bytes, read_validated_font_bytes, resolve_and_validate_font,
 };
 pub use env::{
     build_shell_command, default_root_dir, expand_home_path, glaza_config_dir, shell_quote,

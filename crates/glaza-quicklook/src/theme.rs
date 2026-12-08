@@ -4,10 +4,10 @@ use egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Frame, Margin, RichText, ScrollArea, Stroke,
     TextFormat, Ui, text::LayoutJob,
 };
-use glaza_platform::{read_validated_font_bytes, resolve_and_validate_font};
+use glaza_platform::{find_default_monospace_font_bytes, resolve_and_validate_font};
 use glaza_preview::{TokenKind, highlight_line};
 use glaza_theme::{GlazaTheme, RgbaColor, SyntaxPalette};
-use std::{env, path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 /// Syntax highlighting color tokens converted for `egui`.
 #[derive(Debug, Clone, Copy)]
@@ -115,19 +115,9 @@ pub fn apply_monospace_font(ctx: &egui::Context, preferred_font: Option<&str>) -
         return Ok(());
     }
 
-    let mut defaults = Vec::new();
-    if let Some(home) = env::var_os("HOME") {
-        let h = PathBuf::from(home);
-        defaults.push(h.join("Library/Fonts/CascadiaCode.ttf"));
-        defaults.push(h.join("Library/Fonts/JetBrainsMono-Regular.ttf"));
-    }
-    defaults.push(PathBuf::from("/Library/Fonts/CascadiaCode.ttf"));
-
-    for path in defaults {
-        if let Ok(bytes) = read_validated_font_bytes(&path) {
-            install_font_bytes(ctx, bytes);
-            return Ok(());
-        }
+    if let Some(bytes) = find_default_monospace_font_bytes() {
+        install_font_bytes(ctx, bytes);
+        return Ok(());
     }
 
     ctx.set_fonts(egui::FontDefinitions::default());
