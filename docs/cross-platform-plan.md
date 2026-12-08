@@ -64,11 +64,11 @@ transition layer : crates/glaza-platform  ──►  {macos, linux, windows} bac
 
 ## Wave 3 — Rich Previews & Archives Without macOS Dependencies
 
-- [ ] **3.1 PDF Provider Chain (`crates/glaza-platform/src/docs/pdf.rs`)**
+- [x] **3.1 PDF Provider Chain (`crates/glaza-platform/src/docs/pdf.rs`)**
   - `CoreGraphics` (macOS) -> `pdfinfo` + `pdftoppm` (`page_count`, metadata, and temp-file backing for `render_pdf_page_rgba_from_bytes`), optionally `pdfium-render` once approved.
-- [ ] **3.2 Office Provider Chain (`crates/glaza-platform/src/docs/office.rs`)**
+- [x] **3.2 Office Provider Chain (`crates/glaza-platform/src/docs/office.rs`)**
   - `textutil` + `CoreText` PDF (macOS) -> `soffice --headless --convert-to pdf` via `ToolResolver` (Linux/Windows) -> pure-Rust ZIP/OOXML text fallback (removing external `unzip` CLI dependency).
-- [ ] **3.3 Archive & File-Inspection Fallbacks (`archive.rs`, `shell.rs`)**
+- [x] **3.3 Archive & File-Inspection Fallbacks (`archive.rs`, `shell.rs`)**
   - Pure-Rust `.zip`/`.tar.gz` listing & extraction (or `zip` crate upon dependency approval) so Windows does not depend on external `unzip`/`zipinfo`.
 
 ---

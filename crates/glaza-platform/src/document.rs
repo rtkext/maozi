@@ -22,6 +22,15 @@ pub enum PdfRenderOutput {
     Encrypted { page_count: usize },
 }
 
+/// Structured PDF document metadata extracted via `pdfinfo` on non-macOS platforms.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PdfDocInfo {
+    pub page_count: usize,
+    pub page_sizes: Vec<(u16, u16)>,
+    pub version: Option<String>,
+    pub encrypted: bool,
+}
+
 /// Returns `true` if `path` has a `.pdf` extension.
 pub fn is_pdf_path(path: &Path) -> bool {
     path.extension()
@@ -104,6 +113,90 @@ pub fn render_pdf_page_png_fallback(
     std::fs::read(out_png).ok()
 }
 
+/// Renders `page_1based` of an in-memory PDF document via `pdftoppm` when CoreGraphics is unavailable.
+pub fn render_pdf_bytes_png_fallback(
+    pdf_bytes: &[u8],
+    page_1based: usize,
+    max_dim: u32,
+) -> Option<(Vec<u8>, Option<PdfDocInfo>)> {
+    let mut tmp = tempfile::Builder::new().suffix(".pdf").tempfile().ok()?;
+    std::io::Write::write_all(&mut tmp, pdf_bytes).ok()?;
+    let info = read_pdf_doc_info(tmp.path());
+    let png = render_pdf_page_png_fallback(tmp.path(), page_1based, max_dim)?;
+    Some((png, info))
+}
+
+#[allow(dead_code)]
+fn parse_pts_pair(raw: &str) -> Option<(u16, u16)> {
+    let clean = raw.split("pts").next().unwrap_or(raw).trim();
+    let (w_str, h_str) = clean.split_once('x')?;
+    let w = w_str.trim().parse::<f64>().ok()?.round();
+    let h = h_str.trim().parse::<f64>().ok()?.round();
+    if w > 0.0 && h > 0.0 {
+        Some((w.clamp(1.0, 65000.0) as u16, h.clamp(1.0, 65000.0) as u16))
+    } else {
+        None
+    }
+}
+
+/// Parses `pdfinfo` stdout into structured [`PdfDocInfo`].
+#[allow(dead_code)]
+pub(crate) fn parse_pdfinfo_output(text: &str) -> PdfDocInfo {
+    let mut info = PdfDocInfo::default();
+    let mut default_size: Option<(u16, u16)> = None;
+    let mut indexed_sizes: Vec<(usize, (u16, u16))> = Vec::new();
+
+    for raw in text.lines() {
+        let Some((k, v)) = raw.split_once(':') else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v.trim();
+        if key == "Pages" {
+            info.page_count = val.parse::<usize>().unwrap_or(0);
+        } else if key == "PDF version" && !val.is_empty() {
+            info.version = Some(val.to_owned());
+        } else if key == "Encrypted" {
+            info.encrypted = val.to_ascii_lowercase().starts_with("yes");
+        } else if key == "Page size" {
+            default_size = parse_pts_pair(val);
+        } else if let Some(rest) = key.strip_prefix("Page ")
+            && let Some(num_str) = rest.strip_suffix(" size")
+            && let Ok(idx) = num_str.trim().parse::<usize>()
+            && let Some(sz) = parse_pts_pair(val)
+        {
+            indexed_sizes.push((idx, sz));
+        }
+    }
+
+    if !indexed_sizes.is_empty() {
+        indexed_sizes.sort_by_key(|(idx, _)| *idx);
+        info.page_sizes = indexed_sizes.into_iter().map(|(_, s)| s).collect();
+    } else if let Some(sz) = default_size
+        && info.page_count > 0
+    {
+        info.page_sizes = vec![sz; info.page_count.min(2000)];
+    }
+
+    info
+}
+
+/// Queries document page count, dimensions, encryption, and PDF version via `pdfinfo`.
+pub fn read_pdf_doc_info(path: &Path) -> Option<PdfDocInfo> {
+    let pdfinfo = crate::tools::find_tool("pdfinfo")?;
+    let out = std::process::Command::new(pdfinfo)
+        .args(["-f", "1", "-l", "500"])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() && out.stdout.is_empty() {
+        return None;
+    }
+    Some(parse_pdfinfo_output(&String::from_utf8_lossy(&out.stdout)))
+}
+
 /// Reads structured metadata rows (`PAGES`, `PAGE SIZE`, `PDF VERSION`) for a PDF document.
 pub fn read_pdf_metadata_rows(path: &Path) -> Vec<(String, String)> {
     #[cfg(target_os = "macos")]
@@ -112,8 +205,23 @@ pub fn read_pdf_metadata_rows(path: &Path) -> Vec<(String, String)> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = path;
-        Vec::new()
+        let Some(info) = read_pdf_doc_info(path) else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        if info.page_count > 0 {
+            rows.push(("PAGES".to_owned(), info.page_count.to_string()));
+        }
+        if let Some((w, h)) = info.page_sizes.first().copied() {
+            rows.push(("PAGE SIZE".to_owned(), format!("{w}×{h} pt")));
+        }
+        if let Some(ver) = info.version {
+            rows.push(("PDF VERSION".to_owned(), ver));
+        }
+        if info.encrypted {
+            rows.push(("ENCRYPTED".to_owned(), "Yes".to_owned()));
+        }
+        rows
     }
 }
 
@@ -526,6 +634,21 @@ mod tests {
             .as_bytes(),
         );
         pdf
+    }
+
+    #[test]
+    fn parses_pdfinfo_stdout_for_multipage_and_encrypted_pdfs() {
+        let info = super::parse_pdfinfo_output(
+            "Title: Demo\nPages:           3\nEncrypted:      no\nPage    1 size: 595.28 x 841.89 pts (A4)\nPage    2 size: 612 x 792 pts (letter)\nPage    3 size: 612 x 792 pts (letter)\nPDF version:    1.7\n",
+        );
+        assert_eq!(info.page_count, 3);
+        assert!(!info.encrypted);
+        assert_eq!(info.version.as_deref(), Some("1.7"));
+        assert_eq!(info.page_sizes, vec![(595, 842), (612, 792), (612, 792)]);
+
+        let enc = super::parse_pdfinfo_output("Pages: 4\nEncrypted: yes (print:yes copy:no)\n");
+        assert_eq!(enc.page_count, 4);
+        assert!(enc.encrypted);
     }
 
     #[cfg(target_os = "macos")]

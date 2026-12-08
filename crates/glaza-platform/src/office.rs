@@ -91,6 +91,9 @@ pub fn extract_office_preview(
             if let Some(pdf_bytes) = render_office_to_pdf_bytes(path, &ext) {
                 return Some(OfficePreviewContent::PdfBytes { pdf_bytes });
             }
+            if let Some(pdf_bytes) = render_office_to_pdf_via_libreoffice(path) {
+                return Some(OfficePreviewContent::PdfBytes { pdf_bytes });
+            }
             #[cfg(target_os = "macos")]
             if let Some(txt) = extract_with_textutil(path, max_bytes)
                 && !txt.trim().is_empty()
@@ -120,6 +123,11 @@ pub fn extract_office_preview(
                         content: txt,
                     });
                 }
+            }
+        }
+        "xls" | "ppt" => {
+            if let Some(pdf_bytes) = render_office_to_pdf_via_libreoffice(path) {
+                return Some(OfficePreviewContent::PdfBytes { pdf_bytes });
             }
         }
         "xlsx" => {
@@ -526,7 +534,56 @@ fn qlmanage_office_thumbnail(path: &Path, max_dim: u32) -> Option<Vec<u8>> {
     None
 }
 
+fn render_office_to_pdf_via_libreoffice(path: &Path) -> Option<Vec<u8>> {
+    let soffice = crate::tools::find_tool("soffice")
+        .or_else(|| crate::tools::find_tool("libreoffice"))?;
+    let out_dir = tempfile::tempdir().ok()?;
+    let mut child = std::process::Command::new(soffice)
+        .args(["--headless", "--norestore", "--invisible", "--convert-to", "pdf", "--outdir"])
+        .arg(out_dir.path())
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let stem = path.file_stem()?.to_str()?;
+    let pdf_path = out_dir.path().join(format!("{stem}.pdf"));
+    if pdf_path.is_file() {
+        return fs::read(pdf_path).ok();
+    }
+    for entry in fs::read_dir(out_dir.path()).ok()?.flatten() {
+        if entry
+            .path()
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        {
+            return fs::read(entry.path()).ok();
+        }
+    }
+    None
+}
+
 fn unzip_list_members(path: &Path) -> Vec<String> {
+    if let Some((entries, _)) = crate::zip_reader::list_zip_entries(path, 2000) {
+        return entries;
+    }
     let Some(unzip) = crate::tools::find_tool("unzip") else {
         return Vec::new();
     };
@@ -551,6 +608,9 @@ fn unzip_list_members(path: &Path) -> Vec<String> {
 }
 
 fn unzip_member_utf8(path: &Path, member: &str) -> Option<String> {
+    if let Some(text) = crate::zip_reader::read_zip_member_utf8(path, member) {
+        return Some(text);
+    }
     let unzip = crate::tools::find_tool("unzip")?;
     let out = std::process::Command::new(unzip)
         .arg("-p")

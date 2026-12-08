@@ -22,8 +22,9 @@ pub use archive::{
     unique_dest_path,
 };
 pub use document::{
-    PdfPageBitmap, PdfRenderOutput, is_pdf_path, read_pdf_metadata_rows,
-    render_pdf_page_png_fallback, render_pdf_page_rgba, render_pdf_page_rgba_from_bytes,
+    PdfDocInfo, PdfPageBitmap, PdfRenderOutput, is_pdf_path, read_pdf_doc_info,
+    read_pdf_metadata_rows, render_pdf_bytes_png_fallback, render_pdf_page_png_fallback,
+    render_pdf_page_rgba, render_pdf_page_rgba_from_bytes,
 };
 pub use fonts::{
     DiscoveredFont, discover_system_fonts, find_default_monospace_font_bytes,
