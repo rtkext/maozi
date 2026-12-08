@@ -236,7 +236,7 @@ fn gcd_usize(mut a: usize, mut b: usize) -> usize {
     a.max(1)
 }
 
-fn find_tool_bin(name: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn find_tool_bin(name: &str) -> Option<std::path::PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     for dir in std::env::split_paths(&path).chain([
         std::path::PathBuf::from("/opt/homebrew/bin"),

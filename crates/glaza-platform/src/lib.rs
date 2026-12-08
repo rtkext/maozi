@@ -11,6 +11,7 @@ pub mod media;
 pub mod office;
 pub mod quicklook;
 pub mod shell;
+pub mod video_player;
 
 pub use archive::{
     archive_format, archive_stem, extract_archive, is_archive_path, list_archive_entries,
@@ -45,3 +46,6 @@ pub use office::{
 };
 pub use quicklook::{QuickLookHandle, toggle_quick_look};
 pub use shell::{describe_file_with_tool, query_zoxide, run_shell_command};
+pub use video_player::{
+    PlatformVideoPlayer, VideoFrame, VideoStreamMeta, probe_video_stream, scaled_even_dimensions,
+};
