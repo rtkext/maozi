@@ -1,6 +1,6 @@
 use crate::{
     fs_ops::{create_entry_on_disk, rename_entry_on_disk},
-    protocol::{Action, PluginBridgeOutput, Snapshot},
+    protocol::{Action, PluginBridgeOutput, PluginNotice, Snapshot},
     undo::{
         UndoEntry, UndoStack, map_dir_inodes, match_trashed_entries, snapshot_dir_entries,
         snapshot_trash_dir,
@@ -120,6 +120,7 @@ impl Client {
     /// Executes an [`Action`] against the Yazi session and returns the updated [`Snapshot`].
     pub async fn dispatch(&self, action: Action) -> Result<Snapshot> {
         let mut notice: Option<String> = None;
+        let mut carried_notices: Vec<PluginNotice> = Vec::new();
 
         match action {
             Action::Cd { path } => {
@@ -237,7 +238,7 @@ impl Client {
                 notice = self.paste_and_record(force).await?;
             }
             Action::Remove { permanently } => {
-                notice = self.remove_and_sync(permanently).await?;
+                (notice, carried_notices) = self.remove_and_sync(permanently).await?;
             }
             Action::TabCreate { path } => {
                 self.exec(&["tab_create", "--current"]).await?;
@@ -321,7 +322,7 @@ impl Client {
             Action::Plugin { name, args } => {
                 ensure!(!name.trim().is_empty(), "Empty Yazi plugin name");
                 if name == "native-trash" {
-                    notice = self.native_trash_and_sync(&args).await?;
+                    (notice, carried_notices) = self.native_trash_and_sync(&args).await?;
                 } else {
                     self.invoke_plugin_raw(&name, &args).await?;
                 }
@@ -363,8 +364,12 @@ impl Client {
             }
             Action::YaziExec { args } => {
                 ensure!(!args.is_empty(), "Empty Yazi command");
-                let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-                self.exec(&refs).await?;
+                if args.first().is_some_and(|cmd| cmd == "plugin") && args.len() >= 2 {
+                    self.invoke_plugin_raw(&args[1], &args[2..]).await?;
+                } else {
+                    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                    self.exec(&refs).await?;
+                }
             }
             Action::Extract { path } => {
                 let archive_path = PathBuf::from(&path);
@@ -393,6 +398,10 @@ impl Client {
         }
 
         let mut snap = self.snapshot().await?;
+        if !carried_notices.is_empty() {
+            carried_notices.extend(snap.plugin_notices);
+            snap.plugin_notices = carried_notices;
+        }
         snap.notice = notice;
         Ok(snap)
     }
@@ -432,27 +441,29 @@ impl Client {
             }
             break;
         }
-        if rest.is_empty() && !sync_mode {
-            self.exec(&["plugin", name]).await?;
-        } else {
-            let mut fields = vec![lua_quote(name)];
-            if sync_mode {
-                fields.push("sync = true".to_owned());
-            }
-            for arg in rest {
-                fields.push(lua_quote(arg));
-            }
-            let script = format!("ya.emit('plugin', {{ {} }})", fields.join(", "));
-            self.exec(&["lua", &script]).await?;
+        // Always emit via `ya.emit('plugin', ...)` rather than `ya exec plugin <name>` because
+        // Yazi's built-in `dds` plugin fails to format empty/nil async plugin returns in `pub_to`,
+        // leaving `ya exec` hanging until the RPC timeout (`Yazi did not respond: deadline has elapsed`).
+        let mut fields = vec![lua_quote(name)];
+        if sync_mode {
+            fields.push("sync = true".to_owned());
         }
+        for arg in rest {
+            fields.push(lua_quote(arg));
+        }
+        let script = format!("ya.emit('plugin', {{ {} }})", fields.join(", "));
+        self.exec(&["lua", &script]).await?;
         Ok(())
     }
 
-    async fn native_trash_and_sync(&self, args: &[String]) -> Result<Option<String>> {
+    async fn native_trash_and_sync(
+        &self,
+        args: &[String],
+    ) -> Result<(Option<String>, Vec<PluginNotice>)> {
         let Some((before, target_strs, before_inodes, trash_before)) =
             self.prepare_removal(false).await?
         else {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         };
         let target_set: HashSet<String> = target_strs.iter().cloned().collect();
         self.invoke_plugin_raw("native-trash", args).await?;
@@ -460,11 +471,14 @@ impl Client {
             .await
     }
 
-    async fn remove_and_sync(&self, permanently: bool) -> Result<Option<String>> {
+    async fn remove_and_sync(
+        &self,
+        permanently: bool,
+    ) -> Result<(Option<String>, Vec<PluginNotice>)> {
         let Some((before, target_strs, before_inodes, trash_before)) =
             self.prepare_removal(permanently).await?
         else {
-            return Ok(None);
+            return Ok((None, Vec::new()));
         };
         let target_set: HashSet<String> = target_strs.iter().cloned().collect();
 
@@ -524,14 +538,18 @@ impl Client {
         before_inodes: &[(PathBuf, Option<(u64, u64)>)],
         trash_before: &HashSet<PathBuf>,
         permanently: bool,
-    ) -> Result<Option<String>> {
+    ) -> Result<(Option<String>, Vec<PluginNotice>)> {
         // Wait until the trash/remove task completes and updates folder.files so the cursor
         // lands on the next live file instead of pointing at a deleted entry.
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut last_refresh = Instant::now();
+        let mut drained_notices: Vec<PluginNotice> = Vec::new();
         let settled = loop {
-            let snap = self.snapshot().await?;
-            if snap.plugin_notices.iter().any(|n| n.level == "error") {
+            let mut snap = self.snapshot().await?;
+            if !snap.plugin_notices.is_empty() {
+                drained_notices.append(&mut snap.plugin_notices);
+            }
+            if drained_notices.iter().any(|n| n.level == "error") {
                 break snap;
             }
             let removed_from_view = snap.cwd != before.cwd
@@ -585,15 +603,21 @@ impl Client {
                 .iter()
                 .all(|p| Path::new(p).symlink_metadata().is_ok());
             if still_present {
-                return Ok(None);
+                return Ok((None, drained_notices));
             }
-            return Ok(Some(format!(
-                "Moved {} item(s) to Trash (Cmd+Z to undo)",
-                target_strs.len()
-            )));
+            return Ok((
+                Some(format!(
+                    "Moved {} item(s) to Trash (Cmd+Z to undo)",
+                    target_strs.len()
+                )),
+                drained_notices,
+            ));
         }
 
-        Ok(Some(format!("Deleted {} item(s)", target_strs.len())))
+        Ok((
+            Some(format!("Deleted {} item(s)", target_strs.len())),
+            drained_notices,
+        ))
     }
 
     async fn paste_and_record(&self, force: bool) -> Result<Option<String>> {

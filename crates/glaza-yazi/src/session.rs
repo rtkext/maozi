@@ -506,6 +506,14 @@ return {
         )
         .unwrap();
 
+        // 4b. Zero-arg async plugin returning nil (regression for Yazi `dds` `pub_to` timeout).
+        fs::create_dir_all(plugins.join("noop.yazi")).unwrap();
+        fs::write(
+            plugins.join("noop.yazi/main.lua"),
+            "return { entry = function() end }\n",
+        )
+        .unwrap();
+
         // 5. Third-party restore.yazi & native-trash.yazi installed dynamically from repo disk
         install_bundled_plugin_to(yazi_dir.path(), "restore", true).unwrap();
         install_bundled_plugin_to(yazi_dir.path(), "native-trash", true).unwrap();
@@ -675,7 +683,18 @@ end
             Some(("OK", Some("green")))
         );
 
-        // 6. Execute bundled native-trash.yazi on track.flac, verify OS Trash move + Undo restore.
+        // Zero-arg async plugins returning nil must complete rapidly across repeated calls.
+        for _ in 0..2 {
+            client
+                .dispatch(Action::Plugin {
+                    name: "noop".into(),
+                    args: Vec::new(),
+                })
+                .await
+                .unwrap();
+        }
+
+        // 6. Execute bundled native-trash.yazi sequentially (hovered + multi-selected) & Undo restore.
         let _ = client.browse(None).await.unwrap();
         let after_hover = client
             .dispatch(Action::HoverIndex {
@@ -711,6 +730,29 @@ end
             trashed_snap.plugin_notices
         );
         assert!(undone_snap.files.iter().any(|e| e.name == "track.flac"));
+
+        let second_trash = client
+            .dispatch(Action::SelectPaths {
+                paths: vec![
+                    main_rs.to_string_lossy().into_owned(),
+                    audio.to_string_lossy().into_owned(),
+                ],
+            })
+            .await
+            .unwrap();
+        assert_eq!(second_trash.selected.len(), 2);
+        let multi_trashed = client
+            .dispatch(Action::Plugin {
+                name: "native-trash".into(),
+                args: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert!(!main_rs.exists() && !audio.exists(), "multi-select native-trash should move both files");
+        assert!(multi_trashed.selected.is_empty(), "selection should clear after trash");
+        let multi_undone = client.dispatch(Action::Undo).await.unwrap();
+        assert!(main_rs.exists() && audio.exists(), "Undo should restore both multi-trashed files");
+        assert_eq!(multi_undone.cwd, work.to_str().unwrap());
 
         drop(session);
     }

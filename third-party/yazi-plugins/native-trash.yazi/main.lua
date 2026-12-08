@@ -27,7 +27,7 @@ local collect_targets = ya.sync(function()
       end
     end
   end
-  return targets, had_selected
+  return targets, had_selected, (glaza and glaza.is_gui == true) or false, _G.__glaza_native_trash_backend
 end)
 
 local finish_trash_ui = ya.sync(function(_, had_selected)
@@ -64,8 +64,11 @@ local function append_restore_log(paths)
   f:close()
 end
 
-local function parse_backend(job)
+local function parse_backend(job, setup_backend)
   if job and type(job.args) == "table" then
+    if valid_backend(job.args.backend) then
+      return job.args.backend
+    end
     for _, raw in ipairs(job.args) do
       local arg = tostring(raw or "")
       local val = arg:match("^%-%-backend=(.+)$") or arg:match("^backend=(.+)$")
@@ -76,6 +79,9 @@ local function parse_backend(job)
         return arg
       end
     end
+  end
+  if valid_backend(setup_backend) then
+    return setup_backend
   end
   local from_setup = _G.__glaza_native_trash_backend
   if valid_backend(from_setup) then
@@ -88,10 +94,16 @@ local function parse_backend(job)
   return "auto"
 end
 
-local function notify_msg(title, content, level)
+local push_gui_notice = ya.sync(function(_, title, content, level)
   if glaza and glaza.is_gui and type(glaza.notify) == "function" then
     glaza.notify(title, content, level or "info")
-  else
+    return true
+  end
+  return false
+end)
+
+local function notify_msg(title, content, level)
+  if not push_gui_notice(title, content, level) then
     ya.notify({ title = title, content = content, level = level or "info" })
   end
 end
@@ -113,12 +125,16 @@ local function run_cmd_args(bin, prefix_args, targets)
   for _, p in ipairs(targets) do
     cmd = cmd:arg(p)
   end
-  local status, err = cmd:status()
-  if not status then
+  local out, err = cmd:stdin(Command.NULL):stdout(Command.PIPED):stderr(Command.PIPED):output()
+  if not out then
     return false, tostring(err or ("Failed to launch " .. bin))
   end
-  if not status.success then
-    return false, string.format("%s exited with code %s", bin, tostring(status.code))
+  if not out.status.success then
+    local detail = (out.stderr or ""):gsub("%s+$", "")
+    if detail ~= "" then
+      return false, string.format("%s failed (%s): %s", bin, tostring(out.status.code), detail)
+    end
+    return false, string.format("%s exited with code %s", bin, tostring(out.status.code))
   end
   return true, nil
 end
@@ -150,7 +166,7 @@ end
 
 local function trash_unix(backend, targets)
   if backend == "gio" or backend == "auto" then
-    local ok, err = run_cmd_args("gio", { "trash" }, targets)
+    local ok, err = run_cmd_args("gio", { "trash", "--" }, targets)
     if ok then
       return true, nil
     end
@@ -158,7 +174,7 @@ local function trash_unix(backend, targets)
       return false, err
     end
   end
-  local ok_tp, err_tp = run_cmd_args("trash-put", {}, targets)
+  local ok_tp, err_tp = run_cmd_args("trash-put", { "--" }, targets)
   if ok_tp then
     return true, nil
   end
@@ -176,12 +192,12 @@ function M:setup(opts)
 end
 
 function M:entry(job)
-  local targets, had_selected = collect_targets()
+  local targets, had_selected, is_gui, setup_backend = collect_targets()
   if not targets or #targets == 0 then
     return
   end
 
-  local backend = parse_backend(job)
+  local backend = parse_backend(job, setup_backend)
   local target_os = ya.target_os and ya.target_os() or "macos"
   local ok, err_msg
   if target_os == "macos" then
@@ -194,7 +210,7 @@ function M:entry(job)
     append_restore_log(targets)
     finish_trash_ui(had_selected)
     local msg = string.format("Moved %d item(s) to OS Trash", #targets)
-    if not (glaza and glaza.is_gui) then
+    if not is_gui then
       ya.notify({ title = "Native Trash", content = msg, level = "info" })
     end
   else
