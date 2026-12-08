@@ -5,6 +5,7 @@ pub mod expand;
 pub mod key_parser;
 pub mod loader;
 pub mod plugins;
+pub mod toolbar;
 pub mod types;
 
 pub use bundled::{
@@ -24,6 +25,10 @@ pub use plugins::{
     GlazaPluginsConfig, InstalledPlugin, NativeTrashBackend, PluginConfig, PluginRule,
     YaziPackageDep, discover_installed_plugins, load_package_toml, parse_yazi_shell_run,
     split_command_args,
+};
+pub use toolbar::{
+    TOOLBAR_ITEM_CATALOG, ToolbarConfig, ToolbarItemDef, ToolbarItemId, ToolbarStyle,
+    compact_icon_preset, default_toolbar_items,
 };
 pub use types::{
     GlazaConfig, GlazaKeymapConfig, GlazaUiConfig, KeymapMgrSection, KeymapMode, MgrConfig,
@@ -552,5 +557,38 @@ prepend_spotters = [
                 .map(|r| r.plugin_name()),
             Some("mediainfo")
         );
+    }
+
+    #[test]
+    fn toolbar_config_roundtrips_toml_and_omits_when_default() {
+        use super::{GlazaConfig, ToolbarConfig, ToolbarItemId, ToolbarStyle};
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = GlazaConfig {
+            config_dir: Some(dir.path().to_path_buf()),
+            ..GlazaConfig::default()
+        };
+        assert!(cfg.is_config_empty());
+        cfg.save_config_toml();
+        assert!(!dir.path().join("config.toml").exists());
+
+        cfg.toolbar.style = ToolbarStyle::IconsOnly;
+        cfg.toolbar.items = vec![
+            ToolbarItemId::Back,
+            ToolbarItemId::Path,
+            ToolbarItemId::Separator,
+            ToolbarItemId::QuickLook,
+            ToolbarItemId::Settings,
+        ];
+        assert!(!cfg.is_config_empty());
+        cfg.save_config_toml();
+
+        let reloaded = GlazaConfig::load_from_dir(dir.path());
+        assert_eq!(reloaded.toolbar, cfg.toolbar);
+
+        // Restoring defaults deletes the empty overlay cleanly.
+        let mut reset = reloaded;
+        reset.toolbar = ToolbarConfig::default();
+        reset.save_config_toml();
+        assert!(!dir.path().join("config.toml").exists());
     }
 }

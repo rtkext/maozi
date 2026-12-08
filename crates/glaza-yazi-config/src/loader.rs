@@ -509,6 +509,7 @@ impl GlazaConfig {
             && self.mgr.is_empty()
             && self.preview.is_empty()
             && self.plugins.is_default()
+            && self.toolbar.is_default()
     }
 
     /// Renders `config.toml` as a clean, documented TOML string.

@@ -3,6 +3,7 @@
 use crate::plugins::{
     GlazaPluginsConfig, InstalledPlugin, PluginConfig, YaziPackageDep,
 };
+use crate::toolbar::ToolbarConfig;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf};
 
@@ -356,6 +357,8 @@ pub struct GlazaConfig {
     pub preview: PreviewOverlayConfig,
     #[serde(default, skip_serializing_if = "GlazaPluginsConfig::is_default")]
     pub plugins: GlazaPluginsConfig,
+    #[serde(default, skip_serializing_if = "ToolbarConfig::is_default")]
+    pub toolbar: ToolbarConfig,
     #[serde(skip)]
     pub keymap_mgr: KeymapMgrSection,
 }
