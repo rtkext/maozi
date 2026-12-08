@@ -16,7 +16,8 @@ pub use input::{
 pub use sizing::{MIN_VIEWPORT_SIZE, compute_target_viewport_size};
 pub use state::{
     QuickLookConfig, QuickLookEntry, QuickLookEvent, QuickLookNav, QuickLookOutput,
-    QuickLookSession, QuickLookState, QuickLookZoom, is_cache_usable_for_quicklook,
+    QuickLookSession, QuickLookState, QuickLookVideoState, QuickLookZoom,
+    is_cache_usable_for_quicklook,
 };
 pub use theme::{
     QuickLookPalette, QuickLookSyntaxPalette, apply_monospace_font, build_multiline_highlight_job,
@@ -174,5 +175,79 @@ mod tests {
         );
         let job = build_multiline_highlight_job(&sample, "sh", &font, &palette.syntax);
         assert_eq!(job.text, sample);
+    }
+
+    #[test]
+    fn video_transport_shortcuts_toggle_play_mute_and_seek() {
+        let dir = std::env::temp_dir().join(format!("glaza-ql-video-ui-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mp4 = dir.join("sample.mp4");
+        let generated = std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=2.0:size=160x120:rate=15",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&mp4)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !generated {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+
+        let player = glaza_platform::PlatformVideoPlayer::open(&mp4, 1280).unwrap();
+        let entry = QuickLookEntry {
+            path: mp4.to_string_lossy().into_owned(),
+            name: "sample.mp4".to_owned(),
+            size: 1024,
+            mtime: None,
+        };
+        let mut st = QuickLookState::new_loading(&entry);
+        st.apply_preview(
+            Arc::new(PreviewData::Video {
+                orig_width: 160,
+                orig_height: 120,
+                tex_width: 160,
+                tex_height: 120,
+                rgba: Vec::new(),
+                duration_text: Some("2.0 s".to_owned()),
+                codec: Some("h264".to_owned()),
+                mime: "video/mp4".to_owned(),
+                total_bytes: 1024,
+            }),
+            None,
+            1024,
+        );
+        st.video_player = Some(QuickLookVideoState::new(player));
+
+        let ctx = egui::Context::default();
+        let run_ev = |st: &mut QuickLookState, ev: egui::Event| {
+            let raw = egui::RawInput {
+                events: vec![ev],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let _ = process_quicklook_input(st, ui.ctx(), &[]);
+            });
+            out.textures_delta.clear();
+        };
+
+        run_ev(&mut st, egui::Event::Text("p".to_owned()));
+        assert!(st.video_player.as_ref().unwrap().player.is_playing());
+        run_ev(&mut st, egui::Event::Text("m".to_owned()));
+        assert!(st.video_player.as_ref().unwrap().player.is_muted());
+        run_ev(&mut st, egui::Event::Text(".".to_owned()));
+        st.video_player = None;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

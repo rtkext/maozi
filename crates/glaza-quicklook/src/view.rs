@@ -205,6 +205,16 @@ impl QuickLookSession {
                     self.draw_pdf_reader(ui, ctx, palette, cfg);
                     return;
                 }
+                if let PreviewData::Video {
+                    orig_width,
+                    orig_height,
+                    ..
+                } = self.state.data.as_ref()
+                {
+                    let (ow, oh) = (*orig_width, *orig_height);
+                    draw_video_view(ui, &mut self.state, ow, oh, palette);
+                    return;
+                }
                 if let Some((orig_w, orig_h)) = self.state.data.raster_dimensions() {
                     draw_raster_image(ui, &mut self.state, orig_w, orig_h, palette);
                     return;
@@ -800,6 +810,159 @@ fn draw_text_editor(ui: &mut Ui, ql: &mut QuickLookState, t: &QuickLookPalette) 
         });
 }
 
+fn draw_video_view(
+    ui: &mut Ui,
+    ql: &mut QuickLookState,
+    orig_width: usize,
+    orig_height: usize,
+    t: &QuickLookPalette,
+) {
+    let total_avail = ui.available_size();
+    let bar_h = 44.0;
+    let video_h = (total_avail.y - bar_h).max(120.0);
+
+    let mut toggle_play_clicked = false;
+    ui.allocate_ui_with_layout(
+        Vec2::new(total_avail.x, video_h),
+        Layout::top_down(Align::Center),
+        |ui| {
+            let resp = draw_raster_surface(ui, "ql_video_scroll", ql, orig_width, orig_height, t);
+            if resp.is_some_and(|r| r.clicked()) {
+                toggle_play_clicked = true;
+            }
+        },
+    );
+
+    if toggle_play_clicked && let Some(vp) = &mut ql.video_player {
+        vp.player.toggle_play();
+    }
+
+    ui.add_space(4.0);
+    Frame::new()
+        .fill(t.panel_bg)
+        .stroke(Stroke::new(1.0, t.border))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.set_width((ui.available_width()).max(200.0));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                if let Some(vp) = &mut ql.video_player {
+                    let is_playing = vp.player.is_playing();
+                    let play_lbl = if is_playing { "Pause" } else { "Play" };
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(play_lbl)
+                                    .monospace()
+                                    .size(11.5)
+                                    .strong()
+                                    .color(if is_playing { t.amber } else { t.accent }),
+                            )
+                            .fill(t.elevated_bg)
+                            .stroke(Stroke::new(1.0, t.border))
+                            .corner_radius(CornerRadius::same(4)),
+                        )
+                        .on_hover_text("Play / Pause (Click video or press p)")
+                        .clicked()
+                    {
+                        vp.player.toggle_play();
+                    }
+
+                    let dur = vp.player.meta.duration_secs.max(0.01);
+                    let live_pos = vp.player.current_position_secs().clamp(0.0, dur);
+                    let mut slider_pos = vp.scrub_secs.unwrap_or(live_pos);
+
+                    ui.label(
+                        RichText::new(format_media_clock(slider_pos))
+                            .monospace()
+                            .size(11.5)
+                            .color(t.text_bright),
+                    );
+
+                    let mute_btn_w = if vp.player.meta.has_audio { 130.0 } else { 90.0 };
+                    let slider_w = (ui.available_width() - mute_btn_w).max(80.0);
+                    let slider_resp = ui
+                        .add_sized(
+                            Vec2::new(slider_w, 18.0),
+                            egui::Slider::new(&mut slider_pos, 0.0..=dur).show_value(false),
+                        )
+                        .on_hover_text("Seek timeline (, / . ±5s)");
+                    if slider_resp.drag_stopped() {
+                        vp.schedule_seek(slider_pos, true);
+                    } else if slider_resp.dragged() {
+                        vp.schedule_seek(slider_pos, false);
+                    } else if slider_resp.changed() {
+                        vp.schedule_seek(slider_pos, true);
+                    }
+
+                    ui.label(
+                        RichText::new(format_media_clock(dur))
+                            .monospace()
+                            .size(11.5)
+                            .color(t.text_dim),
+                    );
+
+                    if vp.player.meta.has_audio {
+                        let muted = vp.player.is_muted();
+                        let mute_lbl = if muted { "Muted" } else { "Audio" };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(mute_lbl).monospace().size(11.0).color(if muted {
+                                        t.red
+                                    } else {
+                                        t.cyan
+                                    }),
+                                )
+                                .fill(t.elevated_bg)
+                                .stroke(Stroke::new(1.0, t.border))
+                                .corner_radius(CornerRadius::same(4)),
+                            )
+                            .on_hover_text("Toggle audio mute (m)")
+                            .clicked()
+                        {
+                            vp.player.set_muted(!muted);
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new("NO AUDIO")
+                                .monospace()
+                                .size(10.5)
+                                .color(t.text_muted),
+                        );
+                    }
+                } else if let Some(err) = &ql.video_error {
+                    ui.label(
+                        RichText::new(format!("Static preview ({err})"))
+                            .monospace()
+                            .size(11.5)
+                            .color(t.amber),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new("Initializing video stream…")
+                            .monospace()
+                            .size(11.5)
+                            .color(t.text_dim),
+                    );
+                }
+            });
+        });
+}
+
+fn format_media_clock(secs: f64) -> String {
+    let total = secs.max(0.0).floor() as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
 fn draw_raster_image(
     ui: &mut Ui,
     ql: &mut QuickLookState,
@@ -807,6 +970,17 @@ fn draw_raster_image(
     orig_height: usize,
     t: &QuickLookPalette,
 ) {
+    let _ = draw_raster_surface(ui, "ql_img_scroll", ql, orig_width, orig_height, t);
+}
+
+fn draw_raster_surface(
+    ui: &mut Ui,
+    scroll_id: &str,
+    ql: &mut QuickLookState,
+    orig_width: usize,
+    orig_height: usize,
+    t: &QuickLookPalette,
+) -> Option<egui::Response> {
     let Some(tex) = ql.texture.as_ref() else {
         ui.centered_and_justified(|ui| {
             ui.label(
@@ -815,7 +989,7 @@ fn draw_raster_image(
                     .color(t.text_dim),
             );
         });
-        return;
+        return None;
     };
 
     let avail = ui.available_size();
@@ -844,8 +1018,9 @@ fn draw_raster_image(
         }
     }
 
+    let mut out_resp = None;
     ScrollArea::both()
-        .id_salt("ql_img_scroll")
+        .id_salt(scroll_id)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let vp = ui.available_size();
@@ -873,7 +1048,9 @@ fn draw_raster_image(
                     ql.zoom.reset_fit();
                 }
             }
+            out_resp = Some(resp);
         });
+    out_resp
 }
 
 #[allow(clippy::too_many_arguments)]

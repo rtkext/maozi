@@ -163,12 +163,39 @@ pub fn process_quicklook_input(
                 _ => {}
             }
         } else if state.data.raster_dimensions().is_some() {
-            match combo.as_str() {
-                "+" | "=" | "Cmd+=" | "Ctrl+=" => state.zoom.step_in(),
-                "-" | "Cmd+-" | "Ctrl+-" => state.zoom.step_out(),
-                "0" | "Cmd+0" | "Ctrl+0" => state.zoom.reset_fit(),
-                "1" | "Cmd+1" | "Ctrl+1" => state.zoom.set_actual_size(),
-                _ => {}
+            let mut handled_video = false;
+            if let Some(vp) = &mut state.video_player {
+                match combo.as_str() {
+                    "p" | "Enter" => {
+                        vp.player.toggle_play();
+                        handled_video = true;
+                    }
+                    "m" => {
+                        let m = !vp.player.is_muted();
+                        vp.player.set_muted(m);
+                        handled_video = true;
+                    }
+                    "," => {
+                        let target = (vp.player.current_position_secs() - 5.0).max(0.0);
+                        vp.schedule_seek(target, true);
+                        handled_video = true;
+                    }
+                    "." => {
+                        let target = vp.player.current_position_secs() + 5.0;
+                        vp.schedule_seek(target, true);
+                        handled_video = true;
+                    }
+                    _ => {}
+                }
+            }
+            if !handled_video {
+                match combo.as_str() {
+                    "+" | "=" | "Cmd+=" | "Ctrl+=" => state.zoom.step_in(),
+                    "-" | "Cmd+-" | "Ctrl+-" => state.zoom.step_out(),
+                    "0" | "Cmd+0" | "Ctrl+0" => state.zoom.reset_fit(),
+                    "1" | "Cmd+1" | "Ctrl+1" => state.zoom.set_actual_size(),
+                    _ => {}
+                }
             }
         }
 

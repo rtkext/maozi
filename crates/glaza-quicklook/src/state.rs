@@ -1,12 +1,14 @@
 //! Quick Look viewer state, zoom model, PDF page cache, and async loading controller.
 
 use egui::{self, ColorImage, TextureHandle, TextureOptions, Vec2};
+use glaza_platform::PlatformVideoPlayer;
 use glaza_preview::{
     PreviewData, PreviewLimits, read_pdf_page_from_source, read_preview_with_limits,
 };
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -145,6 +147,57 @@ pub struct QuickLookState {
     pub user_resized: bool,
     pub last_requested_vp_size: Option<Vec2>,
     pub last_observed_vp_size: Option<Vec2>,
+    pub video_player: Option<QuickLookVideoState>,
+    pub video_init_started: bool,
+    pub video_error: Option<String>,
+}
+
+/// Interactive streaming video playback state owned by [`QuickLookState`].
+pub struct QuickLookVideoState {
+    pub player: PlatformVideoPlayer,
+    pub scrub_secs: Option<f64>,
+    pub pending_seek: Option<(f64, Instant)>,
+}
+
+impl QuickLookVideoState {
+    /// Wraps an initialized [`PlatformVideoPlayer`].
+    pub fn new(player: PlatformVideoPlayer) -> Self {
+        Self {
+            player,
+            scrub_secs: None,
+            pending_seek: None,
+        }
+    }
+
+    /// Queues a seek target with brief debouncing while scrubbing, or commits immediately.
+    pub fn schedule_seek(&mut self, secs: f64, immediate: bool) {
+        if immediate {
+            self.pending_seek = None;
+            self.scrub_secs = None;
+            self.player.seek(secs);
+        } else {
+            self.scrub_secs = Some(secs);
+            self.pending_seek = Some((secs, Instant::now() + Duration::from_millis(60)));
+        }
+    }
+
+    /// Commits any pending debounced seek whose deadline has elapsed.
+    pub fn flush_seek(&mut self) -> bool {
+        if let Some((target, due)) = self.pending_seek
+            && Instant::now() >= due
+        {
+            self.pending_seek = None;
+            self.player.seek(target);
+            return true;
+        }
+        false
+    }
+
+    /// Returns the UI repaint cadence in milliseconds matching the video's frame rate.
+    pub fn frame_interval_ms(&self) -> u64 {
+        let period = (1000.0 / self.player.meta.fps.max(1.0)).round() as u64;
+        period.clamp(8, 33)
+    }
 }
 
 impl QuickLookState {
@@ -184,6 +237,9 @@ impl QuickLookState {
             user_resized: false,
             last_requested_vp_size: None,
             last_observed_vp_size: None,
+            video_player: None,
+            video_init_started: false,
+            video_error: None,
         }
     }
 
@@ -255,6 +311,9 @@ impl QuickLookState {
             self.pdf_fit_width = true;
             self.pdf_zoom_factor = 1.0;
             self.auto_size_pending = true;
+            self.video_player = None;
+            self.video_init_started = false;
+            self.video_error = None;
         }
         if let PreviewData::Pdf { page, .. } = self.data.as_ref()
             && let Some(tex) = texture
@@ -352,6 +411,11 @@ pub enum QuickLookEvent {
         page: usize,
         result: Box<Result<PreviewData, String>>,
     },
+    VideoReady {
+        seq: u64,
+        path: String,
+        result: Box<Result<PlatformVideoPlayer, String>>,
+    },
 }
 
 /// Self-contained Quick Look session owning background loading, cancellation, and OS viewport state.
@@ -382,10 +446,11 @@ impl QuickLookSession {
         }
     }
 
-    /// Cancels all in-flight asynchronous Quick Look tasks.
+    /// Cancels all in-flight asynchronous Quick Look tasks and tears down active video playback.
     pub fn cancel_loads(&mut self) {
         self.seq = self.seq.wrapping_add(1);
         self.latest_seq.store(self.seq, Ordering::Relaxed);
+        self.state.video_player = None;
     }
 
     /// Returns the active cancellation sequence number.
@@ -417,10 +482,12 @@ impl QuickLookSession {
         if let Some((data, texture)) = warm {
             if is_cache_usable_for_quicklook(&data, &limits) {
                 self.state.apply_preview(data, texture, entry.size);
+                self.maybe_start_video_player(ctx);
                 return;
             }
             if data.raster_dimensions().is_some() && texture.is_some() {
                 self.state.apply_preview(data, texture, entry.size);
+                self.maybe_start_video_player(ctx);
             }
         }
 
@@ -489,7 +556,33 @@ impl QuickLookSession {
         });
     }
 
-    /// Drains pending background results and uploads decoded textures into `ctx`.
+    fn maybe_start_video_player(&mut self, ctx: &egui::Context) {
+        if self.state.video_init_started
+            || !matches!(self.state.data.as_ref(), PreviewData::Video { .. })
+        {
+            return;
+        }
+        self.state.video_init_started = true;
+        let seq = self.state.seq;
+        let path = self.state.path.clone();
+        let tx = self.tx.clone();
+        let ctx_clone = ctx.clone();
+        self.runtime.spawn(async move {
+            let path_buf = PathBuf::from(&path);
+            let res = tokio::task::spawn_blocking(move || PlatformVideoPlayer::open(&path_buf, 1600))
+                .await
+                .map_err(|e| format!("{e}"))
+                .and_then(|inner| inner.map_err(|e| format!("{e:#}")));
+            let _ = tx.send(QuickLookEvent::VideoReady {
+                seq,
+                path,
+                result: Box::new(res),
+            });
+            ctx_clone.request_repaint();
+        });
+    }
+
+    /// Drains pending background results and live video frames into `ctx`.
     pub fn poll(&mut self, ctx: &egui::Context) -> bool {
         let mut changed = false;
         while let Ok(ev) = self.rx.try_recv() {
@@ -519,6 +612,7 @@ impl QuickLookSession {
                                     fallback_bytes,
                                 );
                             }
+                            self.maybe_start_video_player(ctx);
                             changed = true;
                         }
                         Err(err) => {
@@ -553,8 +647,49 @@ impl QuickLookSession {
                         }
                     }
                 }
+                QuickLookEvent::VideoReady { seq, path, result } => {
+                    if self.state.seq != seq || self.state.path != path {
+                        continue;
+                    }
+                    match *result {
+                        Ok(mut player) => {
+                            player.play();
+                            self.state.video_player = Some(QuickLookVideoState::new(player));
+                            self.state.video_error = None;
+                            changed = true;
+                        }
+                        Err(err) => {
+                            self.state.video_error = Some(err);
+                            changed = true;
+                        }
+                    }
+                }
             }
         }
+
+        if let Some(vp) = &mut self.state.video_player {
+            vp.flush_seek();
+            if let Some(frame) = vp.player.poll_frame() {
+                let img = ColorImage::from_rgba_unmultiplied(
+                    [frame.width, frame.height],
+                    &frame.rgba,
+                );
+                if let Some(tex) = &mut self.state.texture {
+                    tex.set(img, TextureOptions::LINEAR);
+                } else {
+                    self.state.texture = Some(ctx.load_texture(
+                        format!("ql_video:{}:{}", self.state.path, self.state.seq),
+                        img,
+                        TextureOptions::LINEAR,
+                    ));
+                }
+                changed = true;
+            }
+            if vp.player.is_playing() {
+                ctx.request_repaint_after(Duration::from_millis(vp.frame_interval_ms()));
+            }
+        }
+
         changed
     }
 

@@ -5,6 +5,7 @@ use glaza_preview::PreviewData;
 
 pub const MIN_VIEWPORT_SIZE: Vec2 = Vec2::new(560.0, 380.0);
 const HEADER_ALLOWANCE_H: f32 = 52.0;
+const VIDEO_ALLOWANCE_H: f32 = 100.0;
 const IMAGE_PADDING_W: f32 = 16.0;
 const PDF_PADDING: Vec2 = Vec2::new(48.0, 64.0);
 
@@ -33,13 +34,18 @@ pub fn compute_target_viewport_size(
             orig_height,
             ..
         } if *orig_width > 0 && *orig_height > 0 => {
+            let chrome_h = if matches!(data, PreviewData::Video { .. }) {
+                VIDEO_ALLOWANCE_H
+            } else {
+                HEADER_ALLOWANCE_H
+            };
             let iw = *orig_width as f32;
             let ih = *orig_height as f32;
             let avail_w = (max_w - IMAGE_PADDING_W).max(200.0);
-            let avail_h = (max_h - HEADER_ALLOWANCE_H).max(200.0);
+            let avail_h = (max_h - chrome_h).max(200.0);
             let scale = (avail_w / iw).min(avail_h / ih).min(1.0);
             let w = (iw * scale + IMAGE_PADDING_W).clamp(MIN_VIEWPORT_SIZE.x, max_w);
-            let h = (ih * scale + HEADER_ALLOWANCE_H).clamp(MIN_VIEWPORT_SIZE.y, max_h);
+            let h = (ih * scale + chrome_h).clamp(MIN_VIEWPORT_SIZE.y, max_h);
             Vec2::new(w.round(), h.round())
         }
         PreviewData::Pdf {
