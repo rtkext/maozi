@@ -1,53 +1,10 @@
-//! OS launch, reveal-in-Finder, and external terminal helpers.
+//! Cross-platform OS file launching, file-manager reveal, `.desktop` Exec handling, and external terminals.
 
 use anyhow::{Result, ensure};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Opens `path_str` with the platform's default application (`open` / `xdg-open`).
-pub fn open_with_default(path_str: &str) -> Result<()> {
-    let path = Path::new(path_str);
-    ensure!(path.is_absolute() && path.exists(), "Path does not exist: {path_str}");
-    let status = if cfg!(target_os = "macos") {
-        std::process::Command::new("open").arg(path).status()?
-    } else {
-        std::process::Command::new("xdg-open").arg(path).status()?
-    };
-    ensure!(status.success(), "Could not open {}", path.display());
-    Ok(())
-}
-
-/// Reveals `path_str` in Finder (macOS) or opens its parent directory (`xdg-open`).
-pub fn reveal_in_finder(path_str: &str) -> Result<()> {
-    let path = Path::new(path_str);
-    ensure!(path.is_absolute() && path.exists(), "Path does not exist: {path_str}");
-    let status = if cfg!(target_os = "macos") {
-        std::process::Command::new("open").arg("-R").arg(path).status()?
-    } else {
-        let dir = path.parent().unwrap_or(path);
-        std::process::Command::new("xdg-open").arg(dir).status()?
-    };
-    ensure!(status.success(), "Could not reveal {}", path.display());
-    Ok(())
-}
-
-/// Opens `path_str` with the specified application bundle or executable `app_path`.
-pub fn open_with_application(path_str: &str, app_path: &Path) -> Result<()> {
-    let path = Path::new(path_str);
-    ensure!(path.is_absolute() && path.exists(), "Path does not exist: {path_str}");
-    let status = if cfg!(target_os = "macos") {
-        std::process::Command::new("open")
-            .arg("-a")
-            .arg(app_path)
-            .arg(path)
-            .status()?
-    } else {
-        std::process::Command::new(app_path).arg(path).status()?
-    };
-    ensure!(status.success(), "Could not open {} with {}", path.display(), app_path.display());
-    Ok(())
-}
-
-/// Common terminal emulators shown as quick presets in Settings.
+/// Common terminal emulators shown as quick presets in Settings for the active OS.
+#[cfg(target_os = "macos")]
 pub const KNOWN_TERMINAL_APPS: &[&str] = &[
     "Terminal.app",
     "iTerm",
@@ -57,6 +14,306 @@ pub const KNOWN_TERMINAL_APPS: &[&str] = &[
     "kitty",
     "Warp",
 ];
+
+/// Common terminal emulators shown as quick presets in Settings for Linux.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub const KNOWN_TERMINAL_APPS: &[&str] = &[
+    "System Default",
+    "WezTerm",
+    "Alacritty",
+    "kitty",
+    "Ghostty",
+    "GNOME Terminal",
+    "Konsole",
+    "xfce4-terminal",
+    "foot",
+    "Tilix",
+    "xterm",
+];
+
+/// Common terminal emulators shown as quick presets in Settings for Windows.
+#[cfg(windows)]
+pub const KNOWN_TERMINAL_APPS: &[&str] = &[
+    "Windows Terminal",
+    "PowerShell 7",
+    "PowerShell",
+    "WezTerm",
+    "Alacritty",
+    "cmd.exe",
+];
+
+/// Returns the default terminal preset label for the active OS.
+pub fn default_terminal_app() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "Terminal.app"
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        "System Default"
+    }
+    #[cfg(windows)]
+    {
+        "Windows Terminal"
+    }
+}
+
+/// Encodes an absolute filesystem path as a `file://` URI for D-Bus FileManager1.
+#[allow(dead_code)]
+pub(crate) fn file_url_for_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut out = String::from("file://");
+    for b in raw.as_bytes() {
+        let keep = b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~');
+        if keep {
+            out.push(*b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Splits an XDG `.desktop` `Exec=` template and substitutes `%f`/`%F`/`%u`/`%U` with `target_path`.
+#[allow(dead_code)]
+pub(crate) fn parse_desktop_exec_args(exec_line: &str, target_path: &str) -> Option<(String, Vec<String>)> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = exec_line.trim().chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some('"') if ch == '\\' => {
+                if let Some(next) = chars.next() {
+                    cur.push(next);
+                }
+            }
+            Some(_) => cur.push(ch),
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == '\\' => {
+                if let Some(next) = chars.next() {
+                    cur.push(next);
+                }
+            }
+            None if ch.is_whitespace() => {
+                if !cur.is_empty() {
+                    tokens.push(std::mem::take(&mut cur));
+                }
+            }
+            None => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+
+    let mut iter = tokens.into_iter();
+    let bin = iter.next()?;
+    let mut args = Vec::new();
+    let mut inserted_target = false;
+
+    for tok in iter {
+        match tok.as_str() {
+            "%f" | "%F" | "%u" | "%U" => {
+                args.push(target_path.to_owned());
+                inserted_target = true;
+            }
+            "%i" | "%c" | "%k" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => {}
+            _ if tok.contains("%f") || tok.contains("%u") => {
+                let replaced = tok.replace("%f", target_path).replace("%u", target_path);
+                args.push(replaced);
+                inserted_target = true;
+            }
+            _ => args.push(tok),
+        }
+    }
+    if !inserted_target {
+        args.push(target_path.to_owned());
+    }
+    Some((bin, args))
+}
+
+/// Opens `path_str` with the platform's default application (`open` / `xdg-open` / `ShellExecuteW`).
+pub fn open_with_default(path_str: &str) -> Result<()> {
+    let path = Path::new(path_str);
+    ensure!(path.is_absolute() && path.exists(), "Path does not exist: {path_str}");
+
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("open").arg(path).status()?;
+        ensure!(status.success(), "Could not open {}", path.display());
+        Ok(())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let xdg = crate::tools::find_tool("xdg-open").unwrap_or_else(|| PathBuf::from("xdg-open"));
+        let status = std::process::Command::new(xdg).arg(path).status()?;
+        ensure!(status.success(), "Could not open {}", path.display());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    {
+        win_shell_execute_open(path)
+    }
+}
+
+/// Reveals `path_str` in Finder (macOS), D-Bus FileManager1 / `xdg-open` (Linux), or Explorer (Windows).
+pub fn reveal_in_finder(path_str: &str) -> Result<()> {
+    let path = Path::new(path_str);
+    ensure!(path.is_absolute() && path.exists(), "Path does not exist: {path_str}");
+
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("open").arg("-R").arg(path).status()?;
+        ensure!(status.success(), "Could not reveal {}", path.display());
+        Ok(())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(gdbus) = crate::tools::find_tool("gdbus") {
+            let uri = file_url_for_path(path);
+            let array_arg = format!("['{}']", uri.replace('\'', "\\'"));
+            let ok = std::process::Command::new(gdbus)
+                .args([
+                    "call",
+                    "--session",
+                    "--dest",
+                    "org.freedesktop.FileManager1",
+                    "--object-path",
+                    "/org/freedesktop/FileManager1",
+                    "--method",
+                    "org.freedesktop.FileManager1.ShowItems",
+                    &array_arg,
+                    "",
+                ])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if ok {
+                return Ok(());
+            }
+        }
+        let dir = path.parent().unwrap_or(path);
+        let xdg = crate::tools::find_tool("xdg-open").unwrap_or_else(|| PathBuf::from("xdg-open"));
+        let status = std::process::Command::new(xdg).arg(dir).status()?;
+        ensure!(status.success(), "Could not reveal {}", path.display());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    {
+        use anyhow::Context;
+        let explorer =
+            crate::tools::find_tool("explorer").unwrap_or_else(|| PathBuf::from("explorer.exe"));
+        let mut arg = std::ffi::OsString::from("/select,");
+        arg.push(path.as_os_str());
+        std::process::Command::new(explorer)
+            .arg(arg)
+            .spawn()
+            .with_context(|| format!("Could not reveal {}", path.display()))?;
+        Ok(())
+    }
+}
+
+/// Opens `path_str` with the specified application bundle, `.desktop` file, or executable `app_path`.
+pub fn open_with_application(path_str: &str, app_path: &Path) -> Result<()> {
+    let path = Path::new(path_str);
+    ensure!(path.is_absolute() && path.exists(), "Path does not exist: {path_str}");
+
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("open")
+            .arg("-a")
+            .arg(app_path)
+            .arg(path)
+            .status()?;
+        ensure!(status.success(), "Could not open {} with {}", path.display(), app_path.display());
+        Ok(())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use anyhow::Context;
+        if app_path.extension().and_then(|e| e.to_str()) == Some("desktop")
+            && let Ok(raw) = std::fs::read_to_string(app_path)
+            && let Some(entry) = crate::macos_apps::parse_desktop_entry(&raw)
+            && let Some((bin, args)) = parse_desktop_exec_args(&entry.exec, path_str)
+        {
+            let resolved = crate::tools::find_tool(&bin).unwrap_or_else(|| PathBuf::from(&bin));
+            std::process::Command::new(resolved)
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .with_context(|| {
+                    format!("Could not open {} with {}", path.display(), app_path.display())
+                })?;
+            return Ok(());
+        }
+        std::process::Command::new(app_path)
+            .arg(path)
+            .spawn()
+            .with_context(|| {
+                format!("Could not open {} with {}", path.display(), app_path.display())
+            })?;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    {
+        use anyhow::Context;
+        std::process::Command::new(app_path)
+            .arg(path)
+            .spawn()
+            .with_context(|| {
+                format!("Could not open {} with {}", path.display(), app_path.display())
+            })?;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn win_shell_execute_open(path: &Path) -> Result<()> {
+    use std::{ffi::c_void, os::windows::ffi::OsStrExt, ptr};
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut c_void,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
+    let op: Vec<u16> = "open\0".encode_utf16().collect();
+    let file: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let code = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            op.as_ptr(),
+            file.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            1, // SW_SHOWNORMAL
+        )
+    };
+    ensure!(code > 32, "ShellExecuteW failed with code {code} for {}", path.display());
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TerminalLaunchMode {
@@ -86,6 +343,7 @@ fn canonical_terminal_name(raw: &str) -> String {
     stem.to_ascii_lowercase()
 }
 
+#[allow(dead_code)]
 pub(crate) fn build_terminal_launch_mode(
     cmd: &str,
     cwd: &Path,
@@ -221,75 +479,318 @@ pub(crate) fn build_terminal_launch_mode(
     }
 }
 
-/// Runs `cmd` inside `cwd` using the configured macOS terminal application (`Terminal.app` by default).
-#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+pub(crate) fn build_linux_terminal_plan<F>(
+    cmd: &str,
+    cwd: &Path,
+    terminal_app: Option<&str>,
+    resolver: F,
+) -> Option<(PathBuf, Vec<String>)>
+where
+    F: Fn(&str) -> Option<PathBuf>,
+{
+    let raw_target = terminal_app
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("System Default");
+    let canonical = canonical_terminal_name(raw_target);
+    let is_auto = matches!(canonical.as_str(), "system default" | "default" | "terminal");
+
+    let candidates: Vec<&str> = if is_auto {
+        vec![
+            "wezterm",
+            "alacritty",
+            "kitty",
+            "ghostty",
+            "gnome-terminal",
+            "konsole",
+            "xfce4-terminal",
+            "foot",
+            "tilix",
+            "x-terminal-emulator",
+            "xterm",
+        ]
+    } else {
+        match canonical.as_str() {
+            "gnome terminal" | "gnome-terminal" => vec!["gnome-terminal"],
+            _ => vec![raw_target],
+        }
+    };
+
+    let mut chosen_name = None;
+    let mut chosen_bin = None;
+    for cand in candidates {
+        if let Some(bin) = resolver(cand) {
+            chosen_name = Some(canonical_terminal_name(cand));
+            chosen_bin = Some(bin);
+            break;
+        }
+    }
+    let bin = chosen_bin?;
+    let kind = chosen_name.unwrap_or_default();
+
+    let cwd_str = cwd.display().to_string();
+    let shell_bin = std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "/bin/sh".to_owned());
+    let has_cmd = !cmd.trim().is_empty();
+    let wrapped_cmd = format!("{cmd}; exec {shell_bin} -i");
+
+    let mut args = Vec::new();
+    match kind.as_str() {
+        "wezterm" => {
+            args.extend(["start".to_owned(), "--cwd".to_owned(), cwd_str]);
+            if has_cmd {
+                args.extend(["--".to_owned(), shell_bin, "-ic".to_owned(), wrapped_cmd]);
+            }
+        }
+        "alacritty" => {
+            args.extend(["--working-directory".to_owned(), cwd_str]);
+            if has_cmd {
+                args.extend(["-e".to_owned(), shell_bin, "-ic".to_owned(), wrapped_cmd]);
+            }
+        }
+        "kitty" => {
+            args.extend(["--directory".to_owned(), cwd_str]);
+            if has_cmd {
+                args.extend([shell_bin, "-ic".to_owned(), wrapped_cmd]);
+            }
+        }
+        "ghostty" | "foot" | "tilix" => {
+            args.push(format!("--working-directory={cwd_str}"));
+            if has_cmd {
+                args.extend(["-e".to_owned(), shell_bin, "-ic".to_owned(), wrapped_cmd]);
+            }
+        }
+        "gnome-terminal" => {
+            args.push(format!("--working-directory={cwd_str}"));
+            if has_cmd {
+                args.extend(["--".to_owned(), shell_bin, "-ic".to_owned(), wrapped_cmd]);
+            }
+        }
+        "konsole" => {
+            args.extend(["--workdir".to_owned(), cwd_str]);
+            if has_cmd {
+                args.extend(["-e".to_owned(), shell_bin, "-ic".to_owned(), wrapped_cmd]);
+            }
+        }
+        "xfce4-terminal" => {
+            args.push(format!("--working-directory={cwd_str}"));
+            if has_cmd {
+                let cmdline = format!("{} -ic {}", shell_quote_single(&shell_bin), shell_quote_single(&wrapped_cmd));
+                args.extend(["-e".to_owned(), cmdline]);
+            }
+        }
+        _ => {
+            if has_cmd {
+                let cd_cmd = format!("cd {} && {wrapped_cmd}", shell_quote_single(&cwd_str));
+                args.extend(["-e".to_owned(), shell_bin, "-ic".to_owned(), cd_cmd]);
+            }
+        }
+    }
+
+    Some((bin, args))
+}
+
+#[allow(dead_code)]
+pub(crate) fn build_windows_terminal_plan<F>(
+    cmd: &str,
+    cwd: &Path,
+    terminal_app: Option<&str>,
+    resolver: F,
+) -> Option<(PathBuf, Vec<String>)>
+where
+    F: Fn(&str) -> Option<PathBuf>,
+{
+    let raw_target = terminal_app
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Windows Terminal");
+    let canonical = canonical_terminal_name(raw_target);
+    let is_auto = matches!(canonical.as_str(), "windows terminal" | "wt" | "terminal");
+
+    let candidates: Vec<(&str, &str)> = if is_auto {
+        vec![
+            ("wt", "wt"),
+            ("pwsh", "pwsh"),
+            ("powershell", "powershell"),
+            ("cmd", "cmd"),
+        ]
+    } else {
+        match canonical.as_str() {
+            "powershell 7" | "pwsh" => vec![("pwsh", "pwsh")],
+            "powershell" => vec![("powershell", "powershell")],
+            "wezterm" => vec![("wezterm", "wezterm")],
+            "alacritty" => vec![("alacritty", "alacritty")],
+            "cmd" | "cmd.exe" => vec![("cmd", "cmd")],
+            _ => vec![(raw_target, canonical.as_str())],
+        }
+    };
+
+    let mut resolved: Option<(PathBuf, String)> = None;
+    for (bin_name, kind_key) in candidates {
+        if let Some(bin) = resolver(bin_name) {
+            resolved = Some((bin, kind_key.to_owned()));
+            break;
+        }
+    }
+    let (bin, kind) = resolved?;
+
+    let cwd_str = cwd.display().to_string();
+    let has_cmd = !cmd.trim().is_empty();
+    let mut args = Vec::new();
+    match kind.as_str() {
+        "wt" => {
+            args.extend(["-d".to_owned(), cwd_str]);
+            if has_cmd {
+                let shell = if resolver("pwsh").is_some() {
+                    "pwsh"
+                } else {
+                    "powershell"
+                };
+                args.extend([shell.to_owned(), "-NoExit".to_owned(), "-Command".to_owned(), cmd.to_owned()]);
+            }
+        }
+        "wezterm" => {
+            args.extend(["start".to_owned(), "--cwd".to_owned(), cwd_str]);
+            if has_cmd {
+                args.extend(["--".to_owned(), "cmd".to_owned(), "/K".to_owned(), cmd.to_owned()]);
+            }
+        }
+        "alacritty" => {
+            args.extend(["--working-directory".to_owned(), cwd_str]);
+            if has_cmd {
+                args.extend(["-e".to_owned(), "cmd".to_owned(), "/K".to_owned(), cmd.to_owned()]);
+            }
+        }
+        "pwsh" | "powershell" => {
+            let escaped = cwd_str.replace('\'', "''");
+            let script = if has_cmd {
+                format!("Set-Location -LiteralPath '{escaped}'; {cmd}")
+            } else {
+                format!("Set-Location -LiteralPath '{escaped}'")
+            };
+            args.extend(["-NoExit".to_owned(), "-Command".to_owned(), script]);
+        }
+        _ => {
+            let body = if has_cmd {
+                format!("cd /d \"{cwd_str}\" && {cmd}")
+            } else {
+                format!("cd /d \"{cwd_str}\"")
+            };
+            args.extend(["/K".to_owned(), body]);
+        }
+    }
+
+    Some((bin, args))
+}
+
+/// Runs `cmd` inside `cwd` using the configured platform terminal application.
 pub fn open_shell_in_terminal(
     cmd: &str,
     cwd: &Path,
     terminal_app: Option<&str>,
 ) -> Result<()> {
-    match build_terminal_launch_mode(cmd, cwd, terminal_app) {
-        TerminalLaunchMode::AppleScript { script } => {
-            let status = std::process::Command::new("osascript")
-                .arg("-e")
-                .arg(&script)
-                .status()?;
-            ensure!(
-                status.success(),
-                "Could not launch {}",
-                terminal_app.unwrap_or("Terminal.app")
-            );
-        }
-        TerminalLaunchMode::Command { program, args } => {
-            let status = std::process::Command::new(&program).args(&args).status()?;
-            ensure!(
-                status.success(),
-                "Could not launch {}",
-                terminal_app.unwrap_or("Terminal.app")
-            );
-        }
-        TerminalLaunchMode::CommandScript {
-            app_target,
-            script_body,
-        } => {
-            use std::os::unix::fs::PermissionsExt;
-            let nonce = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos());
-            let script_path = std::env::temp_dir().join(format!(
-                "glaza-term-{}-{nonce}.command",
-                std::process::id()
-            ));
-            std::fs::write(&script_path, script_body)?;
-            std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700))?;
-            let status = std::process::Command::new("open")
-                .arg("-a")
-                .arg(&app_target)
-                .arg(&script_path)
-                .status()?;
-            if !status.success() {
-                let _ = std::fs::remove_file(&script_path);
-                anyhow::bail!("Could not launch {app_target}");
+    #[cfg(target_os = "macos")]
+    {
+        match build_terminal_launch_mode(cmd, cwd, terminal_app) {
+            TerminalLaunchMode::AppleScript { script } => {
+                let status = std::process::Command::new("osascript")
+                    .arg("-e")
+                    .arg(&script)
+                    .status()?;
+                ensure!(
+                    status.success(),
+                    "Could not launch {}",
+                    terminal_app.unwrap_or("Terminal.app")
+                );
+            }
+            TerminalLaunchMode::Command { program, args } => {
+                let status = std::process::Command::new(&program).args(&args).status()?;
+                ensure!(
+                    status.success(),
+                    "Could not launch {}",
+                    terminal_app.unwrap_or("Terminal.app")
+                );
+            }
+            TerminalLaunchMode::CommandScript {
+                app_target,
+                script_body,
+            } => {
+                use std::os::unix::fs::PermissionsExt;
+                let nonce = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos());
+                let script_path = std::env::temp_dir().join(format!(
+                    "glaza-term-{}-{nonce}.command",
+                    std::process::id()
+                ));
+                std::fs::write(&script_path, script_body)?;
+                std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700))?;
+                let status = std::process::Command::new("open")
+                    .arg("-a")
+                    .arg(&app_target)
+                    .arg(&script_path)
+                    .status()?;
+                if !status.success() {
+                    let _ = std::fs::remove_file(&script_path);
+                    anyhow::bail!("Could not launch {app_target}");
+                }
             }
         }
+        Ok(())
     }
-    Ok(())
-}
 
-/// Returns an error on non-macOS platforms where external Terminal launch is unimplemented.
-#[cfg(not(target_os = "macos"))]
-pub fn open_shell_in_terminal(
-    _cmd: &str,
-    _cwd: &Path,
-    _terminal_app: Option<&str>,
-) -> Result<()> {
-    anyhow::bail!("Opening external terminal is only implemented on macOS")
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use anyhow::Context;
+        let (bin, args) =
+            build_linux_terminal_plan(cmd, cwd, terminal_app, crate::tools::find_tool)
+                .with_context(|| {
+                    format!(
+                        "No supported terminal emulator found for '{}'",
+                        terminal_app.unwrap_or("System Default")
+                    )
+                })?;
+        std::process::Command::new(&bin)
+            .args(args)
+            .current_dir(cwd)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .with_context(|| format!("Could not launch {}", bin.display()))?;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    {
+        use anyhow::Context;
+        let (bin, args) =
+            build_windows_terminal_plan(cmd, cwd, terminal_app, crate::tools::find_tool)
+            .with_context(|| {
+                format!(
+                    "No supported terminal emulator found for '{}'",
+                    terminal_app.unwrap_or("Windows Terminal")
+                )
+            })?;
+        std::process::Command::new(&bin)
+            .args(args)
+            .current_dir(cwd)
+            .spawn()
+            .with_context(|| format!("Could not launch {}", bin.display()))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{TerminalLaunchMode, build_terminal_launch_mode};
-    use std::path::Path;
+    use super::{
+        TerminalLaunchMode, build_linux_terminal_plan, build_terminal_launch_mode,
+        build_windows_terminal_plan, file_url_for_path, parse_desktop_exec_args,
+    };
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn builds_launch_plans_for_default_and_custom_terminals() {
@@ -329,5 +830,40 @@ mod tests {
             }
             other => panic!("unexpected generic .app plan: {other:?}"),
         }
+    }
+
+    #[test]
+    fn builds_linux_and_windows_terminal_plans_and_desktop_helpers() {
+        let cwd = Path::new("/tmp/my work");
+        let (linux_bin, linux_args) = build_linux_terminal_plan("htop", cwd, None, |name| {
+            (name == "kitty").then(|| PathBuf::from("/usr/bin/kitty"))
+        })
+        .unwrap();
+        assert_eq!(linux_bin, Path::new("/usr/bin/kitty"));
+        assert_eq!(&linux_args[..2], ["--directory", "/tmp/my work"]);
+        assert!(linux_args.iter().any(|a| a.contains("htop")));
+
+        let (wt_bin, wt_args) = build_windows_terminal_plan("git status", cwd, None, |name| match name
+        {
+            "wt" => Some(PathBuf::from("wt.exe")),
+            "pwsh" => Some(PathBuf::from("pwsh.exe")),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(wt_bin, Path::new("wt.exe"));
+        assert_eq!(
+            wt_args,
+            vec!["-d", "/tmp/my work", "pwsh", "-NoExit", "-Command", "git status"]
+        );
+
+        let (bin, args) =
+            parse_desktop_exec_args("\"/usr/bin/code\" --reuse-window %F", "/tmp/a b.rs").unwrap();
+        assert_eq!(bin, "/usr/bin/code");
+        assert_eq!(args, vec!["--reuse-window", "/tmp/a b.rs"]);
+
+        assert_eq!(
+            file_url_for_path(Path::new("/tmp/hello world.txt")),
+            "file:///tmp/hello%20world.txt"
+        );
     }
 }

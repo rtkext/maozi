@@ -48,13 +48,13 @@ transition layer : crates/glaza-platform  ──►  {macos, linux, windows} bac
 
 ## Wave 2 — OS Integration Parity: Trash/Undo & `DesktopBridge`
 
-- [ ] **2.1 `TrashBackend` (`crates/glaza-platform/src/trash/`) & `glaza-yazi` Undo Abstraction**
+- [x] **2.1 `TrashBackend` (`crates/glaza-platform/src/trash/`) & `glaza-yazi` Undo Abstraction**
   - Replace `trash_directory()` + `(dev, ino)`-only matching in `glaza-yazi/src/{undo,client}.rs` with a platform `TrashRecord` contract:
     - macOS: `/usr/bin/trash` / Finder + `~/.Trash` `(dev, ino)` restore.
     - Linux: XDG Trash (`$XDG_DATA_HOME/Trash/files` + `info/*.trashinfo` cleanup on restore).
     - Windows: Win32 `IFileOperation` / Recycle Bin or staging restore adapter + `GetFileInformationByHandle` identity.
   - Update `third-party/yazi-plugins/{native-trash,restore}.yazi/main.lua` to eliminate BSD-only `stat -f` on Linux (`stat -c` + `.trashinfo`) and support Windows trash fallback for standalone Yazi CLI.
-- [ ] **2.2 `DesktopBridge` (`crates/glaza-platform/src/desktop/`)**
+- [x] **2.2 `DesktopBridge` (`crates/glaza-platform/src/desktop/`)**
   - `open_default` & `reveal_path`: macOS `open`/`open -R`, Linux `xdg-open` + D-Bus `org.freedesktop.FileManager1.ShowItems`, Windows `ShellExecuteW`/`explorer /select,`.
   - `list_applications_for_path` & `default_app_for_path`: Linux `.desktop` + `mimeapps.list`, Windows Registry `OpenWithProgids`/`AssocQueryString`.
   - `open_shell_in_terminal`: direct Linux launcher support (`wezterm`, `alacritty`, `kitty`, `ghostty`, `gnome-terminal`, `konsole`, `x-terminal-emulator`) and Windows (`wt.exe`, `wezterm`, `alacritty`, `pwsh`, `cmd`).

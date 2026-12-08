@@ -269,13 +269,13 @@ impl GlazaUiConfig {
             .clamp(1, 1024)
     }
 
-    /// Returns the external terminal app/executable configured for opening shells (defaults to `Terminal.app`).
+    /// Returns the external terminal app/executable configured for opening shells (defaults to the OS default).
     pub fn effective_terminal_app(&self) -> &str {
         self.terminal_app
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("Terminal.app")
+            .unwrap_or_else(|| glaza_platform::default_terminal_app())
     }
 }
 

@@ -362,8 +362,25 @@ pub fn default_app_for_path(path: &Path) -> Option<String> {
     }
 }
 
-/// Returns `None` on non-macOS platforms.
-#[cfg(not(target_os = "macos"))]
+/// Returns the default application display name for `path` on Linux (`xdg-mime` / `.desktop`).
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn default_app_for_path(path: &Path) -> Option<String> {
+    crate::macos_apps::linux_default_app_for_path(path)
+}
+
+/// Returns the default application display name for `path` on Windows (`AssocQueryStringW`).
+#[cfg(windows)]
+pub fn default_app_for_path(path: &Path) -> Option<String> {
+    if path.is_dir() {
+        return Some("Explorer".to_owned());
+    }
+    let ext = path.extension().and_then(|e| e.to_str())?;
+    let dot_ext = PathBuf::from(format!(".{ext}"));
+    crate::macos_apps::windows_assoc_query_string(&dot_ext, 4)
+}
+
+/// Returns `None` on other targets.
+#[cfg(not(any(unix, windows)))]
 pub fn default_app_for_path(_path: &Path) -> Option<String> {
     None
 }

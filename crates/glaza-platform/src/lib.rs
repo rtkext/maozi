@@ -37,8 +37,8 @@ pub use fs_meta::{
     home_directory, local_gmt_offset_secs, symlink_path, trash_directory,
 };
 pub use launch::{
-    KNOWN_TERMINAL_APPS, open_shell_in_terminal, open_with_application, open_with_default,
-    reveal_in_finder,
+    KNOWN_TERMINAL_APPS, default_terminal_app, open_shell_in_terminal, open_with_application,
+    open_with_default, reveal_in_finder,
 };
 pub use macos_apps::list_applications_for_path;
 pub use media::{

@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{state::ConfigEditorState, ui::theme_bridge::UiTheme};
 use eframe::egui::{self, FontId, RichText, Stroke, Ui};
-use glaza_platform::KNOWN_TERMINAL_APPS;
+use glaza_platform::{KNOWN_TERMINAL_APPS, default_terminal_app};
 use glaza_yazi_config::{SUPPORTED_SORT_KEYS, escape_toml_str};
 
 const LINEMODE_OPTIONS: &[(&str, &str)] = &[
@@ -351,6 +351,7 @@ pub(super) fn draw_general_tab(
     });
 
     let term_app = mc.app.glaza_config.ui.effective_terminal_app().to_owned();
+    let default_term = default_terminal_app();
     let mut term_buf = term_app.clone();
     ui.horizontal(|ui| {
         tui_key_label(
@@ -363,12 +364,12 @@ pub(super) fn draw_general_tab(
             egui::TextEdit::singleline(&mut term_buf)
                 .desired_width(145.0)
                 .font(FontId::monospace(11.5))
-                .hint_text("Terminal.app / Ghostty / iTerm"),
+                .hint_text(format!("{default_term} / WezTerm / Alacritty")),
         );
         if resp.changed() {
             let trimmed = term_buf.trim().to_owned();
             mc.app.glaza_config.ui.terminal_app =
-                if trimmed.is_empty() || trimmed == "Terminal.app" {
+                if trimmed.is_empty() || trimmed == default_term {
                     None
                 } else {
                     Some(trimmed)
@@ -382,7 +383,7 @@ pub(super) fn draw_general_tab(
                 for &preset in KNOWN_TERMINAL_APPS {
                     let active = term_app == preset;
                     if ui.selectable_label(active, preset).clicked() {
-                        mc.app.glaza_config.ui.terminal_app = if preset == "Terminal.app" {
+                        mc.app.glaza_config.ui.terminal_app = if preset == default_term {
                             None
                         } else {
                             Some(preset.to_owned())

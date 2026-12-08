@@ -331,11 +331,16 @@ fn draw_action_list(
                     .font(FontId::monospace(11.0))
                     .hint_text("Key (Space)"),
             );
+            let run_hint = if cfg!(target_os = "macos") {
+                "Run (shell -- qlmanage -p %h)"
+            } else {
+                "Run (plugin ... / shell -- ...)"
+            };
             ui.add(
                 egui::TextEdit::singleline(&mut custom_rule.run)
                     .desired_width(210.0)
                     .font(FontId::monospace(11.0))
-                    .hint_text("Run (shell -- qlmanage -p %h)"),
+                    .hint_text(run_hint),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut custom_rule.desc)
@@ -343,10 +348,11 @@ fn draw_action_list(
                     .font(FontId::monospace(11.0))
                     .hint_text("Description"),
             );
-            if ui
-                .small_button("System Quick Look")
-                .on_hover_text("Fill macOS qlmanage -p custom rule")
-                .clicked()
+            if cfg!(target_os = "macos")
+                && ui
+                    .small_button("System Quick Look")
+                    .on_hover_text("Fill macOS qlmanage -p custom rule")
+                    .clicked()
             {
                 custom_rule.run = "shell -- qlmanage -p %h".to_owned();
                 if custom_rule.desc.trim().is_empty() {
