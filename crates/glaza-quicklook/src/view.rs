@@ -176,10 +176,13 @@ impl QuickLookSession {
             Stroke::new(1.0, palette.border),
         );
 
+        let is_pdf = matches!(self.state.data.as_ref(), PreviewData::Pdf { .. });
         let is_media = self.state.data.raster_dimensions().is_some();
         Frame::new()
             .fill(palette.bg)
-            .inner_margin(if is_media {
+            .inner_margin(if is_pdf {
+                Margin::symmetric(0, 2)
+            } else if is_media {
                 Margin::symmetric(8, 8)
             } else {
                 Margin::symmetric(16, 14)
@@ -281,7 +284,7 @@ impl QuickLookSession {
             }
         }
 
-        let fit_width = (avail.x - 32.0).clamp(260.0, 1400.0);
+        let fit_width = (avail.x - 14.0).clamp(260.0, 1600.0);
         let ref_w = page_sizes
             .first()
             .map(|&(w, _)| w as usize)
@@ -301,9 +304,9 @@ impl QuickLookSession {
                 let prefetch_rect = viewport_rect.expand(avail.y.max(400.0) * 0.9);
                 let viewport_center_y = viewport_rect.center().y;
 
-                ui.set_min_width((avail.x - 16.0).max(1.0));
+                ui.set_min_width((avail.x - 10.0).max(1.0));
                 ui.vertical_centered(|ui| {
-                    ui.add_space(6.0);
+                    ui.add_space(2.0);
                     for p_idx in 0..page_count {
                         let p_num = p_idx + 1;
                         let (pw, ph) = page_sizes

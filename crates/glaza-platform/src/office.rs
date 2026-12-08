@@ -401,10 +401,10 @@ fn macos_render_rtf_to_pdf(rtf_bytes: &[u8]) -> Option<Vec<u8>> {
                 },
             };
             let content_rect = CGRect {
-                origin: CGPoint { x: 48.0, y: 48.0 },
+                origin: CGPoint { x: 36.0, y: 36.0 },
                 size: CGSize {
-                    width: 595.0 - 96.0,
-                    height: 842.0 - 96.0,
+                    width: 595.0 - 72.0,
+                    height: 842.0 - 72.0,
                 },
             };
             let ctx = CGPDFContextCreate(consumer, &media_box, ptr::null());

@@ -7,7 +7,7 @@ pub const MIN_VIEWPORT_SIZE: Vec2 = Vec2::new(560.0, 380.0);
 const HEADER_ALLOWANCE_H: f32 = 52.0;
 const VIDEO_ALLOWANCE_H: f32 = 100.0;
 const IMAGE_PADDING_W: f32 = 16.0;
-const PDF_PADDING: Vec2 = Vec2::new(48.0, 64.0);
+const PDF_PADDING: Vec2 = Vec2::new(16.0, 56.0);
 
 /// Computes the natural Quick Look OS window size for `data` constrained by `monitor_size`.
 ///
@@ -62,7 +62,7 @@ pub fn compute_target_viewport_size(
                 let avail_w = (max_w - PDF_PADDING.x).max(320.0);
                 let avail_h = (max_h - PDF_PADDING.y).max(460.0);
                 let scale = (avail_h / ph).min(avail_w / pw).clamp(0.85, 2.0);
-                let w = (pw * scale + PDF_PADDING.x).clamp(640.0, max_w);
+                let w = (pw * scale + PDF_PADDING.x).clamp(720.0_f32.min(max_w), max_w);
                 let h = (ph * scale + PDF_PADDING.y).clamp(560.0, max_h);
                 Vec2::new(w.round(), h.round())
             } else {

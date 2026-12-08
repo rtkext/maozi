@@ -232,6 +232,7 @@ mod macos_pdf {
         fn CGContextRestoreGState(ctx: *const c_void);
         fn CGContextSetRGBFillColor(ctx: *const c_void, r: f64, g: f64, b: f64, a: f64);
         fn CGContextFillRect(ctx: *const c_void, rect: CGRect);
+        fn CGContextScaleCTM(ctx: *const c_void, sx: f64, sy: f64);
         fn CGContextConcatCTM(ctx: *const c_void, transform: CGAffineTransform);
         fn CGContextSetInterpolationQuality(ctx: *const c_void, quality: i32);
         fn CGContextDrawPDFPage(ctx: *const c_void, page: *const c_void);
@@ -403,8 +404,21 @@ mod macos_pdf {
             CGContextFillRect(ctx, dest);
             CGContextSetInterpolationQuality(ctx, CG_INTERPOLATION_HIGH);
 
+            let page_dest = CGRect {
+                origin: CGPoint { x: 0.0, y: 0.0 },
+                size: CGSize {
+                    width: pt_w,
+                    height: pt_h,
+                },
+            };
+            let sx = tex_w as f64 / pt_w;
+            let sy = tex_h as f64 / pt_h;
             CGContextSaveGState(ctx);
-            let xform = CGPDFPageGetDrawingTransform(pdf_page, box_kind, dest, 0, 1);
+            // CGPDFPageGetDrawingTransform clamps scale to <= 1.0 (leaving small pages centered
+            // inside larger bitmaps); scale the context to target pixels first so vector glyphs
+            // and shapes fill the entire Retina canvas cleanly edge-to-edge.
+            CGContextScaleCTM(ctx, sx, sy);
+            let xform = CGPDFPageGetDrawingTransform(pdf_page, box_kind, page_dest, 0, 1);
             CGContextConcatCTM(ctx, xform);
             CGContextDrawPDFPage(ctx, pdf_page);
             CGContextRestoreGState(ctx);
@@ -549,6 +563,15 @@ mod tests {
         assert_eq!((p1.tex_width, p1.tex_height), (200, 100));
         // Page 1 paints solid blue rectangle `(0, 0, 255, 255)`.
         assert_eq!(&p1.rgba[0..4], &[0, 0, 255, 255]);
+
+        // Upscaling beyond PDF points (200x100 -> 800x400) must fill the full Retina bitmap,
+        // NOT stay shrunk inside centered white margins.
+        let PdfRenderOutput::Rgba(p1_hi) = render_pdf_page_rgba(&pdf_path, 1, 800).unwrap() else {
+            panic!("expected high-DPI RGBA output for page 1");
+        };
+        assert_eq!((p1_hi.tex_width, p1_hi.tex_height), (800, 400));
+        assert_eq!(&p1_hi.rgba[0..4], &[0, 0, 255, 255]);
+        assert_eq!(&p1_hi.rgba[p1_hi.rgba.len() - 4..], &[0, 0, 255, 255]);
 
         let PdfRenderOutput::Rgba(p2) = render_pdf_page_rgba(&pdf_path, 2, 200).unwrap() else {
             panic!("expected RGBA output for page 2");
