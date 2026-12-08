@@ -11,12 +11,12 @@ pub fn home_directory() -> Option<String> {
     crate::env::user_home_dir().map(|h| h.to_string_lossy().into_owned())
 }
 
-/// Returns the user's `.Trash` directory path if home directory is resolved.
+/// Returns the user's primary Trash files directory (`~/.Trash` on macOS, `$XDG_DATA_HOME/Trash/files` on Linux).
 pub fn trash_directory() -> Option<PathBuf> {
-    crate::env::user_home_dir().map(|h| h.join(".Trash"))
+    crate::trash::trash_files_dir()
 }
 
-/// Returns the `(dev, ino)` identity of `path` using `symlink_metadata`, or `None` on non-Unix platforms.
+/// Returns the `(volume_or_dev, file_id_or_ino)` identity of `path` using `symlink_metadata` / Win32 handle info.
 #[cfg(unix)]
 pub fn file_identity(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
@@ -24,8 +24,86 @@ pub fn file_identity(path: &Path) -> Option<(u64, u64)> {
     Some((meta.dev(), meta.ino()))
 }
 
-/// Returns `None` on non-Unix platforms where `(dev, ino)` is unavailable.
-#[cfg(not(unix))]
+/// Returns `(dwVolumeSerialNumber, nFileIndex)` on Windows without following reparse points.
+#[cfg(windows)]
+pub fn file_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::{ffi::c_void, os::windows::ffi::OsStrExt, ptr};
+
+    const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+    const FILE_SHARE_ALL: u32 = 0x0000_0007;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const INVALID_HANDLE: isize = -1;
+
+    #[repr(C)]
+    struct FileTime {
+        _low: u32,
+        _high: u32,
+    }
+    #[repr(C)]
+    struct ByHandleFileInformation {
+        _file_attributes: u32,
+        _creation_time: FileTime,
+        _last_access_time: FileTime,
+        _last_write_time: FileTime,
+        volume_serial_number: u32,
+        _file_size_high: u32,
+        _file_size_low: u32,
+        _number_of_links: u32,
+        file_index_high: u32,
+        file_index_low: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(
+            file_name: *const u16,
+            desired_access: u32,
+            share_mode: u32,
+            security_attributes: *const c_void,
+            creation_disposition: u32,
+            flags_and_attributes: u32,
+            template_file: *mut c_void,
+        ) -> *mut c_void;
+        fn GetFileInformationByHandle(
+            file: *mut c_void,
+            file_information: *mut ByHandleFileInformation,
+        ) -> i32;
+        fn CloseHandle(object: *mut c_void) -> i32;
+    }
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let handle = CreateFileW(
+            wide.as_ptr(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_ALL,
+            ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            ptr::null_mut(),
+        );
+        if handle.is_null() || handle as isize == INVALID_HANDLE {
+            return None;
+        }
+        let mut info: ByHandleFileInformation = std::mem::zeroed();
+        let ok = GetFileInformationByHandle(handle, &mut info);
+        CloseHandle(handle);
+        if ok == 0 {
+            return None;
+        }
+        let index = (u64::from(info.file_index_high) << 32) | u64::from(info.file_index_low);
+        Some((u64::from(info.volume_serial_number), index))
+    }
+}
+
+/// Returns `None` on non-Unix, non-Windows targets.
+#[cfg(not(any(unix, windows)))]
 pub fn file_identity(_path: &Path) -> Option<(u64, u64)> {
     None
 }

@@ -13,6 +13,7 @@ pub mod office;
 pub mod quicklook;
 pub mod shell;
 pub mod tools;
+pub mod trash;
 pub mod video_player;
 
 pub use archive::{
@@ -53,6 +54,11 @@ pub use office::{
 pub use quicklook::{QuickLookHandle, toggle_quick_look};
 pub use shell::{describe_file_with_tool, query_zoxide, run_shell_command};
 pub use tools::{find_tool, find_tool_with_overrides, set_tool_overrides};
+pub use trash::{
+    TrashBeforeSnapshot, TrashedMatch, map_dir_identities, match_trashed_items,
+    restore_trashed_item, snapshot_dir_entries as snapshot_trash_dir_entries,
+    snapshot_trash_before, trash_files_dir, trash_info_dir,
+};
 pub use video_player::{
     PlatformVideoPlayer, VideoFrame, VideoStreamMeta, probe_video_stream, scaled_even_dimensions,
 };

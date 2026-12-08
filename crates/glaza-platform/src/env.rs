@@ -27,6 +27,14 @@ pub fn user_home_dir() -> Option<PathBuf> {
     None
 }
 
+/// Returns `XDG_DATA_HOME` or `~/.local/share` on Unix.
+pub fn xdg_data_home_dir() -> Option<PathBuf> {
+    if let Some(xdg) = env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg));
+    }
+    user_home_dir().map(|h| h.join(".local").join("share"))
+}
+
 /// Returns the base configuration directory (`XDG_CONFIG_HOME`, `~/.config`, or `%APPDATA%` on Windows).
 pub fn user_config_base_dir() -> Option<PathBuf> {
     if let Some(xdg) = env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {

@@ -1,6 +1,6 @@
-use glaza_platform::fs_meta::{file_identity, trash_directory};
+use glaza_platform::TrashedMatch;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -11,7 +11,7 @@ const MAX_UNDO_ENTRIES: usize = 50;
 #[derive(Debug, Clone)]
 pub(crate) enum UndoEntry {
     RestoreFromTrash {
-        items: Vec<(PathBuf, PathBuf)>,
+        items: Vec<TrashedMatch>,
         cwd: PathBuf,
         label: String,
     },
@@ -73,97 +73,10 @@ pub(crate) fn snapshot_dir_entries(dir: &Path) -> HashSet<PathBuf> {
         .collect()
 }
 
-pub(crate) fn snapshot_trash_dir() -> HashSet<PathBuf> {
-    trash_directory()
-        .map(|dir| snapshot_dir_entries(&dir))
-        .unwrap_or_default()
-}
-
-pub(crate) fn map_dir_inodes(dir: &Path) -> HashMap<(u64, u64), PathBuf> {
-    let mut map = HashMap::new();
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if let Some(id) = file_identity(&p) {
-                map.insert(id, p);
-            }
-        }
-    }
-    map
-}
-
-pub(crate) fn match_trashed_entries(
-    removed: &[(PathBuf, Option<(u64, u64)>)],
-    trash_before: &HashSet<PathBuf>,
-) -> Vec<(PathBuf, PathBuf)> {
-    let Some(trash_dir) = trash_directory() else {
-        return Vec::new();
-    };
-    match_trashed_entries_in(&trash_dir, removed, trash_before)
-}
-
-pub(crate) fn match_trashed_entries_in(
-    trash_dir: &Path,
-    removed: &[(PathBuf, Option<(u64, u64)>)],
-    trash_before: &HashSet<PathBuf>,
-) -> Vec<(PathBuf, PathBuf)> {
-    let ino_map = map_dir_inodes(trash_dir);
-    let mut new_in_trash: Vec<PathBuf> = snapshot_dir_entries(trash_dir)
-        .difference(trash_before)
-        .cloned()
-        .collect();
-    // Sort newest first for fallback matching when across filesystems.
-    new_in_trash.sort_by_key(|p| {
-        fs::symlink_metadata(p)
-            .and_then(|m| m.modified())
-            .ok()
-    });
-    new_in_trash.reverse();
-
-    let mut used = HashSet::new();
-    let mut pairs = Vec::new();
-    for (orig, opt_id) in removed {
-        if let Some(id) = opt_id
-            && let Some(trashed) = ino_map.get(id)
-            && !used.contains(trashed)
-        {
-            used.insert(trashed.clone());
-            pairs.push((trashed.clone(), orig.clone()));
-            continue;
-        }
-        // On macOS without Full Disk Access, `read_dir("~/.Trash")` fails with EPERM while
-        // direct stat/rename on `~/.Trash/<name>` succeeds — match exact path by `(dev, ino)`!
-        if let Some(file_name) = orig.file_name() {
-            let direct = trash_dir.join(file_name);
-            if !used.contains(&direct)
-                && direct.symlink_metadata().is_ok()
-                && let Some(id) = opt_id
-                && file_identity(&direct) == Some(*id)
-            {
-                used.insert(direct.clone());
-                pairs.push((direct, orig.clone()));
-                continue;
-            }
-        }
-        let Some(stem) = orig.file_stem().and_then(|s| s.to_str()) else { continue };
-        if let Some(found) = new_in_trash.iter().find(|cand| {
-            !used.contains(*cand)
-                && cand
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with(stem))
-        }) {
-            used.insert(found.clone());
-            pairs.push((found.clone(), orig.clone()));
-        }
-    }
-    pairs
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{match_trashed_entries, snapshot_dir_entries};
-    use glaza_platform::fs_meta::file_identity;
+    use super::snapshot_dir_entries;
+    use glaza_platform::{TrashBeforeSnapshot, file_identity, match_trashed_items};
     use std::fs;
 
     #[test]
@@ -178,6 +91,10 @@ mod tests {
 
         // Verify snapshot helpers behave cleanly on temp dirs.
         assert!(snapshot_dir_entries(root.path()).contains(&moved));
-        let _ = match_trashed_entries(&[(orig, Some(id_before))], &snapshot_dir_entries(root.path()));
+        let before = TrashBeforeSnapshot {
+            files: snapshot_dir_entries(root.path()),
+            ..Default::default()
+        };
+        let _ = match_trashed_items(&[(orig, Some(id_before))], &before);
     }
 }

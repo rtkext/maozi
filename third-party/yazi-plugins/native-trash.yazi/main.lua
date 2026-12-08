@@ -185,6 +185,20 @@ local function trash_unix(backend, targets)
   return false, err_tp or "No native trash tool (gio / trash-put) found"
 end
 
+local function trash_windows(targets)
+  local ps = [[
+Add-Type -AssemblyName Microsoft.VisualBasic
+foreach ($p in $args) {
+  if (Test-Path -LiteralPath $p -PathType Container) {
+    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
+  } elseif (Test-Path -LiteralPath $p) {
+    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
+  }
+}
+]]
+  return run_cmd_args("powershell.exe", { "-NoProfile", "-NonInteractive", "-Command", ps, "--" }, targets)
+end
+
 function M:setup(opts)
   if type(opts) == "table" and valid_backend(opts.backend) then
     _G.__glaza_native_trash_backend = opts.backend
@@ -202,6 +216,8 @@ function M:entry(job)
   local ok, err_msg
   if target_os == "macos" then
     ok, err_msg = trash_macos(backend, targets)
+  elseif target_os == "windows" then
+    ok, err_msg = trash_windows(targets)
   else
     ok, err_msg = trash_unix(backend, targets)
   end

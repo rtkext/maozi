@@ -1,13 +1,13 @@
 use crate::{
     fs_ops::{create_entry_on_disk, rename_entry_on_disk},
     protocol::{Action, PluginBridgeOutput, PluginNotice, Snapshot},
-    undo::{
-        UndoEntry, UndoStack, map_dir_inodes, match_trashed_entries, snapshot_dir_entries,
-        snapshot_trash_dir,
-    },
+    undo::{UndoEntry, UndoStack, snapshot_dir_entries},
 };
 use anyhow::{Context, Result, bail, ensure};
-use glaza_platform::{archive::extract_archive, fs_meta::file_identity};
+use glaza_platform::{
+    TrashBeforeSnapshot, archive::extract_archive, fs_meta::file_identity, map_dir_identities,
+    match_trashed_items, restore_trashed_item, snapshot_trash_before,
+};
 use glaza_yazi_config::{SUPPORTED_SORT_KEYS, split_command_args};
 use std::{
     collections::{HashMap, HashSet},
@@ -502,8 +502,14 @@ impl Client {
     async fn prepare_removal(
         &self,
         permanently: bool,
-    ) -> Result<Option<(Snapshot, Vec<String>, Vec<(PathBuf, Option<(u64, u64)>)>, HashSet<PathBuf>)>>
-    {
+    ) -> Result<
+        Option<(
+            Snapshot,
+            Vec<String>,
+            Vec<(PathBuf, Option<(u64, u64)>)>,
+            TrashBeforeSnapshot,
+        )>,
+    > {
         let before = self.snapshot().await?;
         let target_strs: Vec<String> = if !before.selected.is_empty() {
             before.selected.clone()
@@ -523,9 +529,9 @@ impl Client {
             .collect();
 
         let trash_before = if !permanently {
-            snapshot_trash_dir()
+            snapshot_trash_before()
         } else {
-            HashSet::new()
+            TrashBeforeSnapshot::default()
         };
         Ok(Some((before, target_strs, before_inodes, trash_before)))
     }
@@ -536,7 +542,7 @@ impl Client {
         target_strs: Vec<String>,
         target_set: &HashSet<String>,
         before_inodes: &[(PathBuf, Option<(u64, u64)>)],
-        trash_before: &HashSet<PathBuf>,
+        trash_before: &TrashBeforeSnapshot,
         permanently: bool,
     ) -> Result<(Option<String>, Vec<PluginNotice>)> {
         // Wait until the trash/remove task completes and updates folder.files so the cursor
@@ -590,7 +596,7 @@ impl Client {
         }
 
         if !permanently {
-            let restored_pairs = match_trashed_entries(before_inodes, trash_before);
+            let restored_pairs = match_trashed_items(before_inodes, trash_before);
             if !restored_pairs.is_empty() {
                 let count = restored_pairs.len();
                 self.undo_stack.push(UndoEntry::RestoreFromTrash {
@@ -676,7 +682,7 @@ impl Client {
 
         if is_cut {
             let mut moves = Vec::new();
-            let dir_by_ino = map_dir_inodes(&dest_dir);
+            let dir_by_ino = map_dir_identities(&dest_dir);
             for (src, opt_id) in &source_info {
                 if let Some(id) = opt_id
                     && let Some(dest) = dir_by_ino.get(id)
@@ -720,20 +726,23 @@ impl Client {
         let result: Result<(PathBuf, Option<PathBuf>, String)> = async {
             match entry.clone() {
                 UndoEntry::RestoreFromTrash { items, cwd, label } => {
-                    for (trashed, orig) in &items {
-                        ensure!(trashed.exists(), "Trashed item no longer exists: {}", trashed.display());
-                        ensure!(!orig.exists(), "Cannot restore, path already exists: {}", orig.display());
+                    for item in &items {
+                        ensure!(
+                            item.trashed_path.symlink_metadata().is_ok(),
+                            "Trashed item no longer exists: {}",
+                            item.trashed_path.display()
+                        );
+                        ensure!(
+                            item.original_path.symlink_metadata().is_err(),
+                            "Cannot restore, path already exists: {}",
+                            item.original_path.display()
+                        );
                     }
                     let mut first_restored = None;
-                    for (trashed, orig) in items {
-                        if let Some(parent) = orig.parent() {
-                            fs::create_dir_all(parent)?;
-                        }
-                        fs::rename(&trashed, &orig).with_context(|| {
-                            format!("Could not restore {} to {}", trashed.display(), orig.display())
-                        })?;
+                    for item in items {
+                        restore_trashed_item(&item)?;
                         if first_restored.is_none() {
-                            first_restored = Some(orig);
+                            first_restored = Some(item.original_path);
                         }
                     }
                     Ok((cwd, first_restored, label))
