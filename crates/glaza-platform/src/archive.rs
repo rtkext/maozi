@@ -46,37 +46,41 @@ pub fn extract_archive(archive: &Path) -> Result<PathBuf> {
         .prefix(".glaza-extract-")
         .tempdir_in(parent)?;
 
-    let status = match format {
+    match format {
         "zip" => {
-            let unzip = crate::tools::find_tool("unzip")
-                .context("unzip binary not found on PATH")?;
-            std::process::Command::new(unzip)
-                .arg("-q")
-                .arg("-o")
-                .arg(archive)
-                .arg("-d")
-                .arg(tmp.path())
-                .stdin(Stdio::null())
-                .status()
-                .context("Failed to run unzip")?
+            if let Err(_pure_err) = crate::zip_reader::extract_zip_to_dir(archive, tmp.path()) {
+                let unzip = crate::tools::find_tool("unzip")
+                    .context("Failed built-in ZIP extraction and unzip binary not found on PATH")?;
+                let status = std::process::Command::new(unzip)
+                    .arg("-q")
+                    .arg("-o")
+                    .arg(archive)
+                    .arg("-d")
+                    .arg(tmp.path())
+                    .stdin(Stdio::null())
+                    .status()
+                    .context("Failed to run unzip")?;
+                ensure!(status.success(), "Archive extraction failed with status {status}");
+            }
         }
         "tar" => {
             let tar = crate::tools::find_tool("tar")
                 .context("tar binary not found on PATH")?;
-            std::process::Command::new(tar)
+            let status = std::process::Command::new(tar)
                 .arg("-xf")
                 .arg(archive)
                 .arg("-C")
                 .arg(tmp.path())
                 .stdin(Stdio::null())
                 .status()
-                .context("Failed to run tar")?
+                .context("Failed to run tar")?;
+            ensure!(status.success(), "Archive extraction failed with status {status}");
         }
         "7z" => {
             let bin = crate::tools::find_tool("7zz")
                 .or_else(|| crate::tools::find_tool("7z"))
                 .context("7zz / 7z binary not found on PATH")?;
-            std::process::Command::new(&bin)
+            let status = std::process::Command::new(&bin)
                 .arg("x")
                 .arg("-y")
                 .arg(format!("-o{}", tmp.path().display()))
@@ -84,11 +88,11 @@ pub fn extract_archive(archive: &Path) -> Result<PathBuf> {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .status()
-                .with_context(|| format!("Failed to run {}", bin.display()))?
+                .with_context(|| format!("Failed to run {}", bin.display()))?;
+            ensure!(status.success(), "Archive extraction failed with status {status}");
         }
         _ => bail!("Unsupported archive format: {format}"),
     };
-    ensure!(status.success(), "Archive extraction failed with status {status}");
 
     let mut top_entries: Vec<PathBuf> = fs::read_dir(tmp.path())?
         .filter_map(|e| e.ok().map(|entry| entry.path()))
@@ -125,6 +129,12 @@ pub fn extract_archive(archive: &Path) -> Result<PathBuf> {
 ///
 /// Returns `Some((entries, truncated))` on success, or `None` if listing fails or times out.
 pub async fn list_archive_entries(path: &Path, format: &str) -> Option<(Vec<String>, bool)> {
+    if format == "zip"
+        && let Some(listed) = crate::zip_reader::list_zip_entries(path, 200)
+    {
+        return Some(listed);
+    }
+
     let mut cmd = match format {
         "zip" => {
             let mut c = Command::new(crate::tools::find_tool("zipinfo")?);

@@ -15,6 +15,7 @@ pub mod shell;
 pub mod tools;
 pub mod trash;
 pub mod video_player;
+pub mod zip_reader;
 
 pub use archive::{
     archive_format, archive_stem, extract_archive, is_archive_path, list_archive_entries,
