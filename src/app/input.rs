@@ -1,7 +1,8 @@
 use super::GlazaApp;
 use crate::state::{HistoryOp, ModalState, SettingsTab, SplitMode};
-use eframe::egui::{self, Key, Modifiers};
+use eframe::egui::{self, Key};
 use glaza_keymap::ActionId;
+pub(crate) use glaza_quicklook::extract_combos_from_events;
 use glaza_yazi::Action;
 
 impl GlazaApp {
@@ -24,117 +25,8 @@ impl GlazaApp {
                     } else {
                         self.modal = None;
                     }
-                } else if let Some(ModalState::QuickLook(ql)) = &mut self.modal {
-                    if ql.is_dirty() && !ql.confirm_discard {
-                        ql.confirm_discard = true;
-                    } else {
-                        self.cancel_quick_look_loads();
-                        self.modal = None;
-                    }
                 } else {
                     self.modal = None;
-                }
-                return;
-            }
-            if matches!(self.modal, Some(ModalState::QuickLook(..))) {
-                let events = ctx.input(|i| i.events.clone());
-                let combos = extract_combos_from_events(&events);
-                let text_focused = ctx.egui_wants_keyboard_input();
-                for (combo, _, _) in combos {
-                    if combo == "Cmd+s" || combo == "Ctrl+s" {
-                        if let Some(ModalState::QuickLook(mut ql)) = self.modal.take() {
-                            self.save_quick_look(&mut ql, ctx);
-                            self.modal = Some(ModalState::QuickLook(ql));
-                        }
-                        continue;
-                    }
-                    if combo == "Cmd+[" || combo == "Ctrl+[" {
-                        if let Some(ModalState::QuickLook(mut ql)) = self.modal.take() {
-                            self.step_quick_look(&mut ql, -1, ctx);
-                            self.modal = Some(ModalState::QuickLook(ql));
-                        }
-                        continue;
-                    }
-                    if combo == "Cmd+]" || combo == "Ctrl+]" {
-                        if let Some(ModalState::QuickLook(mut ql)) = self.modal.take() {
-                            self.step_quick_look(&mut ql, 1, ctx);
-                            self.modal = Some(ModalState::QuickLook(ql));
-                        }
-                        continue;
-                    }
-                    let has_non_shift_modifier = combo
-                        .split('+')
-                        .rev()
-                        .skip(1)
-                        .any(|m| m != "Shift");
-                    let is_toggle = self
-                        .keymap
-                        .match_step(std::slice::from_ref(&combo))
-                        .action
-                        == Some(ActionId::QuickLook);
-                    if is_toggle && (!text_focused || has_non_shift_modifier || combo == "Shift+Space") {
-                        self.trigger_quick_look(ctx);
-                        return;
-                    }
-                    if text_focused {
-                        continue;
-                    }
-                    let mut stepped: isize = 0;
-                    if let Some(ModalState::QuickLook(ql)) = &mut self.modal {
-                        let mut handled_pdf_key = false;
-                        if let glaza_preview::PreviewData::Pdf { page_count, .. } = ql.data.as_ref()
-                        {
-                            let total_pages = (*page_count).max(1);
-                            match combo.as_str() {
-                                "+" | "=" | "Cmd+=" | "Ctrl+=" => {
-                                    ql.pdf_step_zoom_in();
-                                    handled_pdf_key = true;
-                                }
-                                "-" | "Cmd+-" | "Ctrl+-" => {
-                                    ql.pdf_step_zoom_out();
-                                    handled_pdf_key = true;
-                                }
-                                "0" | "Cmd+0" | "Ctrl+0" | "1" | "Cmd+1" | "Ctrl+1" => {
-                                    ql.pdf_reset_fit_width();
-                                    handled_pdf_key = true;
-                                }
-                                "PageDown" | "]" if total_pages > 1 => {
-                                    let target = (ql.pdf_current_page + 1).min(total_pages);
-                                    if target != ql.pdf_current_page {
-                                        ql.pdf_current_page = target;
-                                        ql.pdf_scroll_to_page = Some(target);
-                                    }
-                                    handled_pdf_key = true;
-                                }
-                                "PageUp" | "[" if total_pages > 1 => {
-                                    let target = ql.pdf_current_page.saturating_sub(1).max(1);
-                                    if target != ql.pdf_current_page {
-                                        ql.pdf_current_page = target;
-                                        ql.pdf_scroll_to_page = Some(target);
-                                    }
-                                    handled_pdf_key = true;
-                                }
-                                _ => {}
-                            }
-                        } else if ql.data.raster_dimensions().is_some() {
-                            match combo.as_str() {
-                                "+" | "=" | "Cmd+=" | "Ctrl+=" => ql.zoom.step_in(),
-                                "-" | "Cmd+-" | "Ctrl+-" => ql.zoom.step_out(),
-                                "0" | "Cmd+0" | "Ctrl+0" => ql.zoom.reset_fit(),
-                                "1" | "Cmd+1" | "Ctrl+1" => ql.zoom.set_actual_size(),
-                                _ => {}
-                            }
-                        }
-                        if !handled_pdf_key {
-                            stepped = quick_look_step_for_combo(&combo);
-                        }
-                    }
-                    if stepped != 0
-                        && let Some(ModalState::QuickLook(mut ql)) = self.modal.take()
-                    {
-                        self.step_quick_look(&mut ql, stepped, ctx);
-                        self.modal = Some(ModalState::QuickLook(ql));
-                    }
                 }
                 return;
             }
@@ -270,171 +162,6 @@ impl GlazaApp {
 
             self.pending_keys.clear();
         }
-    }
-}
-
-/// Extract normalized key combos `(combo, has_cmd_or_ctrl, is_tab)` from egui input events.
-/// Maps a normalized key combo to a Quick Look file step (`-1` previous, `1` next, `0` none).
-pub(crate) fn quick_look_step_for_combo(combo: &str) -> isize {
-    match combo {
-        "ArrowLeft" | "ArrowUp" | "h" | "k" => -1,
-        "ArrowRight" | "ArrowDown" | "j" | "l" => 1,
-        _ => 0,
-    }
-}
-
-pub(crate) fn extract_combos_from_events(events: &[egui::Event]) -> Vec<(String, bool, bool)> {
-    let mut out = Vec::new();
-    let mut skip_next_space_text = false;
-
-    for ev in events {
-        match ev {
-            egui::Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } => {
-                let has_cmd_ctrl_alt =
-                    modifiers.mac_cmd || modifiers.command || modifiers.ctrl || modifiers.alt;
-                let special = key_special_name(*key);
-                if *key == Key::Space {
-                    skip_next_space_text = true;
-                }
-                if (has_cmd_ctrl_alt || special.is_some())
-                    && let Some(base) = special.or_else(|| key_letter_name(*key))
-                {
-                    let combo = format_combo(base, *modifiers, special.is_some());
-                    let is_tab = *key == Key::Tab;
-                    out.push((
-                        combo,
-                        modifiers.mac_cmd || modifiers.command || modifiers.ctrl,
-                        is_tab,
-                    ));
-                }
-            }
-            egui::Event::Text(text) => {
-                if text == " " && skip_next_space_text {
-                    skip_next_space_text = false;
-                    continue;
-                }
-                skip_next_space_text = false;
-                if text.chars().count() == 1 {
-                    let ch = text.chars().next().unwrap_or_default();
-                    if !ch.is_control() && ch != ' ' {
-                        out.push((text.clone(), false, false));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-fn format_combo(base: &str, mods: Modifiers, is_special: bool) -> String {
-    let mut parts = Vec::new();
-    if mods.mac_cmd || (cfg!(target_os = "macos") && mods.command) {
-        parts.push("Cmd");
-    } else if mods.command || mods.ctrl {
-        parts.push("Ctrl");
-    }
-    if mods.ctrl && (mods.mac_cmd || (cfg!(target_os = "macos") && mods.command)) {
-        parts.push("Ctrl");
-    }
-    if mods.alt {
-        parts.push("Alt");
-    }
-    if mods.shift && (is_special || mods.mac_cmd || mods.command || mods.ctrl || mods.alt) {
-        parts.push("Shift");
-    }
-    parts.push(base);
-    parts.join("+")
-}
-
-fn key_special_name(key: Key) -> Option<&'static str> {
-    match key {
-        Key::Space => Some("Space"),
-        Key::Enter => Some("Enter"),
-        Key::Escape => Some("Escape"),
-        Key::Tab => Some("Tab"),
-        Key::Backspace => Some("Backspace"),
-        Key::Delete => Some("Delete"),
-        Key::Insert => Some("Insert"),
-        Key::ArrowUp => Some("ArrowUp"),
-        Key::ArrowDown => Some("ArrowDown"),
-        Key::ArrowLeft => Some("ArrowLeft"),
-        Key::ArrowRight => Some("ArrowRight"),
-        Key::PageUp => Some("PageUp"),
-        Key::PageDown => Some("PageDown"),
-        Key::Home => Some("Home"),
-        Key::End => Some("End"),
-        Key::F1 => Some("F1"),
-        Key::F2 => Some("F2"),
-        Key::F3 => Some("F3"),
-        Key::F4 => Some("F4"),
-        Key::F5 => Some("F5"),
-        Key::F6 => Some("F6"),
-        Key::F7 => Some("F7"),
-        Key::F8 => Some("F8"),
-        Key::F9 => Some("F9"),
-        Key::F10 => Some("F10"),
-        Key::F11 => Some("F11"),
-        Key::F12 => Some("F12"),
-        Key::Backslash => Some("\\"),
-        _ => None,
-    }
-}
-
-fn key_letter_name(key: Key) -> Option<&'static str> {
-    match key {
-        Key::A => Some("a"),
-        Key::B => Some("b"),
-        Key::C => Some("c"),
-        Key::D => Some("d"),
-        Key::E => Some("e"),
-        Key::F => Some("f"),
-        Key::G => Some("g"),
-        Key::H => Some("h"),
-        Key::I => Some("i"),
-        Key::J => Some("j"),
-        Key::K => Some("k"),
-        Key::L => Some("l"),
-        Key::M => Some("m"),
-        Key::N => Some("n"),
-        Key::O => Some("o"),
-        Key::P => Some("p"),
-        Key::Q => Some("q"),
-        Key::R => Some("r"),
-        Key::S => Some("s"),
-        Key::T => Some("t"),
-        Key::U => Some("u"),
-        Key::V => Some("v"),
-        Key::W => Some("w"),
-        Key::X => Some("x"),
-        Key::Y => Some("y"),
-        Key::Z => Some("z"),
-        Key::Num0 => Some("0"),
-        Key::Num1 => Some("1"),
-        Key::Num2 => Some("2"),
-        Key::Num3 => Some("3"),
-        Key::Num4 => Some("4"),
-        Key::Num5 => Some("5"),
-        Key::Num6 => Some("6"),
-        Key::Num7 => Some("7"),
-        Key::Num8 => Some("8"),
-        Key::Num9 => Some("9"),
-        Key::Slash => Some("/"),
-        Key::Period => Some("."),
-        Key::Comma => Some(","),
-        Key::Semicolon => Some(";"),
-        Key::Minus => Some("-"),
-        Key::Equals => Some("="),
-        Key::Quote => Some("'"),
-        Key::Backtick => Some("`"),
-        Key::OpenBracket => Some("["),
-        Key::CloseBracket => Some("]"),
-        _ => None,
     }
 }
 
@@ -574,62 +301,37 @@ mod tests {
 
         // 1. First Space opens QuickLook on alpha.txt.
         dispatch_key(&mut app, &ctx, vec![key_event(Key::Space, Modifiers::NONE)]);
-        match &app.modal {
-            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[0].path),
-            _ => panic!("expected QuickLook modal to open on first hotkey press"),
+        match &app.quicklook {
+            Some(ql) => assert_eq!(ql.state.path, entries[0].path),
+            _ => panic!("expected QuickLook session to open on first hotkey press"),
         }
 
-        // 2. Navigate next via ArrowDown / ArrowRight / j / l and previous via ArrowUp / ArrowLeft / k / h.
+        // 2. Navigating inside QuickLook viewport AND moving cursor in main window keep QuickLook synced.
         dispatch_key(&mut app, &ctx, vec![key_event(Key::ArrowDown, Modifiers::NONE)]);
-        match &app.modal {
-            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[1].path),
-            _ => panic!("expected QuickLook to remain open on beta.txt"),
+        match &app.quicklook {
+            Some(ql) => assert_eq!(ql.state.path, entries[1].path),
+            _ => panic!("expected QuickLook to sync to beta.txt"),
         }
         assert_eq!(app.workspace.active_pane().snapshot.as_ref().unwrap().cursor, 1);
 
-        dispatch_key(&mut app, &ctx, vec![key_event(Key::ArrowRight, Modifiers::NONE)]);
-        match &app.modal {
-            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[2].path),
-            _ => panic!("expected QuickLook to remain open on gamma.txt"),
-        }
+        let mut ql = app.quicklook.take().unwrap();
+        app.step_quick_look(&mut ql, 1, &ctx);
+        assert_eq!(ql.state.path, entries[2].path);
         assert_eq!(app.workspace.active_pane().snapshot.as_ref().unwrap().cursor, 2);
-
-        dispatch_key(&mut app, &ctx, vec![key_event(Key::ArrowUp, Modifiers::NONE)]);
-        match &app.modal {
-            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[1].path),
-            _ => panic!("expected QuickLook to step back to beta.txt"),
-        }
+        app.step_quick_look(&mut ql, -1, &ctx);
+        assert_eq!(ql.state.path, entries[1].path);
         assert_eq!(app.workspace.active_pane().snapshot.as_ref().unwrap().cursor, 1);
-
-        dispatch_key(&mut app, &ctx, vec![Event::Text("j".into())]);
-        match &app.modal {
-            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[2].path),
-            _ => panic!("expected QuickLook to step to gamma.txt on j"),
-        }
-        dispatch_key(&mut app, &ctx, vec![Event::Text("k".into())]);
-        match &app.modal {
-            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[1].path),
-            _ => panic!("expected QuickLook to step back to beta.txt on k"),
-        }
-        dispatch_key(
-            &mut app,
-            &ctx,
-            vec![key_event(Key::OpenBracket, Modifiers::COMMAND)],
-        );
-        match &app.modal {
-            Some(ModalState::QuickLook(ql)) => assert_eq!(ql.path, entries[0].path),
-            _ => panic!("expected QuickLook to step back to alpha.txt on Cmd+["),
-        }
+        app.quicklook = Some(ql);
 
         // 3. Second Space press closes QuickLook cleanly!
         dispatch_key(&mut app, &ctx, vec![key_event(Key::Space, Modifiers::NONE)]);
-        assert!(app.modal.is_none(), "second hotkey press must close QuickLook");
+        assert!(app.quicklook.is_none(), "second hotkey press must close QuickLook");
 
         // 4. Default Shift+Space also opens and toggles closed.
         dispatch_key(&mut app, &ctx, vec![key_event(Key::Space, Modifiers::SHIFT)]);
-        assert!(matches!(app.modal, Some(ModalState::QuickLook(_))));
+        assert!(app.quicklook.is_some());
         dispatch_key(&mut app, &ctx, vec![key_event(Key::Space, Modifiers::SHIFT)]);
-        assert!(app.modal.is_none(), "second Shift+Space press must close QuickLook");
+        assert!(app.quicklook.is_none(), "second Shift+Space press must close QuickLook");
     }
 
     #[test]
@@ -742,61 +444,65 @@ mod tests {
         );
 
         app.open_quick_look_for_entry(&entries[1], &ctx);
-        let ql_seq_beta = match &app.modal {
-            Some(ModalState::QuickLook(ql)) => {
-                assert_eq!(ql.path, entries[1].path);
+        let ql_seq_beta = match &app.quicklook {
+            Some(ql) => {
+                assert_eq!(ql.state.path, entries[1].path);
                 assert!(
-                    ql.loading,
+                    ql.state.loading,
                     "QuickLook must not reuse previous file alpha.txt PreviewState::Loaded for beta.txt"
                 );
-                assert_ne!(ql.text_buffer.as_deref(), Some("alpha content"));
-                ql.seq
+                assert_ne!(ql.state.text_buffer.as_deref(), Some("alpha content"));
+                ql.seq()
             }
-            _ => panic!("expected QuickLook modal"),
+            _ => panic!("expected QuickLook session"),
         };
 
-        // Late QuickLookLoaded from an older seq (even matching the same path) must be ignored.
-        let _ = app.tx.send(crate::state::AppEvent::QuickLookLoaded {
-            seq: ql_seq_beta.saturating_sub(1),
-            path: entries[1].path.clone(),
-            fallback_bytes: entries[1].size,
-            result: Box::new(Ok(PreviewData::Text {
-                language: "text".to_owned(),
-                content: "STALE ALPHA".to_owned(),
-                lines: 1,
-                total_bytes: 11,
-                truncated: false,
-            })),
-        });
+        // Late QuickLookEvent::Loaded from an older seq (even matching the same path) must be ignored.
+        if let Some(ql) = &app.quicklook {
+            let _ = ql.tx.send(glaza_quicklook::QuickLookEvent::Loaded {
+                seq: ql_seq_beta.saturating_sub(1),
+                path: entries[1].path.clone(),
+                fallback_bytes: entries[1].size,
+                result: Box::new(Ok(PreviewData::Text {
+                    language: "text".to_owned(),
+                    content: "STALE ALPHA".to_owned(),
+                    lines: 1,
+                    total_bytes: 11,
+                    truncated: false,
+                })),
+            });
+        }
         app.poll_events(&ctx);
-        match &app.modal {
-            Some(ModalState::QuickLook(ql)) => {
-                assert!(ql.loading, "stale seq event must be dropped");
-                assert_ne!(ql.text_buffer.as_deref(), Some("STALE ALPHA"));
+        match &app.quicklook {
+            Some(ql) => {
+                assert!(ql.state.loading, "stale seq event must be dropped");
+                assert_ne!(ql.state.text_buffer.as_deref(), Some("STALE ALPHA"));
             }
-            _ => panic!("expected QuickLook modal"),
+            _ => panic!("expected QuickLook session"),
         }
 
         // Matching seq delivers beta.txt cleanly.
-        let _ = app.tx.send(crate::state::AppEvent::QuickLookLoaded {
-            seq: ql_seq_beta,
-            path: entries[1].path.clone(),
-            fallback_bytes: entries[1].size,
-            result: Box::new(Ok(PreviewData::Text {
-                language: "text".to_owned(),
-                content: "beta content".to_owned(),
-                lines: 1,
-                total_bytes: 12,
-                truncated: false,
-            })),
-        });
+        if let Some(ql) = &app.quicklook {
+            let _ = ql.tx.send(glaza_quicklook::QuickLookEvent::Loaded {
+                seq: ql_seq_beta,
+                path: entries[1].path.clone(),
+                fallback_bytes: entries[1].size,
+                result: Box::new(Ok(PreviewData::Text {
+                    language: "text".to_owned(),
+                    content: "beta content".to_owned(),
+                    lines: 1,
+                    total_bytes: 12,
+                    truncated: false,
+                })),
+            });
+        }
         app.poll_events(&ctx);
-        match &app.modal {
-            Some(ModalState::QuickLook(ql)) => {
-                assert!(!ql.loading);
-                assert_eq!(ql.text_buffer.as_deref(), Some("beta content"));
+        match &app.quicklook {
+            Some(ql) => {
+                assert!(!ql.state.loading);
+                assert_eq!(ql.state.text_buffer.as_deref(), Some("beta content"));
             }
-            _ => panic!("expected QuickLook modal"),
+            _ => panic!("expected QuickLook session"),
         }
 
         // In-flight PreviewState::Loading for beta.txt must not be cancelled/restarted
@@ -855,14 +561,12 @@ mod tests {
     #[test]
     fn quick_look_pdf_scroll_cache_and_file_navigation_work_together() {
         use glaza_preview::PreviewData;
+        use glaza_quicklook::{QuickLookEvent, QuickLookState, process_quicklook_input};
         let ctx = egui::Context::default();
         let (_root, mut app, entries) = setup_app_with_files(&ctx);
 
         app.open_quick_look_for_entry(&entries[0], &ctx);
-        let ql_seq = match &app.modal {
-            Some(ModalState::QuickLook(ql)) => ql.seq,
-            _ => panic!("expected QuickLook modal"),
-        };
+        let ql_seq = app.quicklook.as_ref().expect("QuickLook session").seq();
 
         let make_pdf_page = |page: usize| PreviewData::Pdf {
             page,
@@ -877,76 +581,100 @@ mod tests {
             total_bytes: entries[0].size,
         };
 
-        let _ = app.tx.send(crate::state::AppEvent::QuickLookLoaded {
-            seq: ql_seq,
-            path: entries[0].path.clone(),
-            fallback_bytes: entries[0].size,
-            result: Box::new(Ok(make_pdf_page(1))),
-        });
-        app.poll_events(&ctx);
-
-        // Stale seq PDF page event is dropped cleanly.
-        let _ = app.tx.send(crate::state::AppEvent::QuickLookPdfPageLoaded {
-            seq: ql_seq.saturating_sub(1),
-            path: entries[0].path.clone(),
-            page: 2,
-            result: Box::new(Ok(make_pdf_page(2))),
-        });
-        app.poll_events(&ctx);
-        if let Some(ModalState::QuickLook(ql)) = &app.modal {
-            assert!(!ql.pdf_pages.contains_key(&2));
-        }
-
-        // Valid page loads populate the per-page texture cache and bound it at MAX_PDF_CACHED_PAGES.
-        for p in 2..=15 {
-            let _ = app.tx.send(crate::state::AppEvent::QuickLookPdfPageLoaded {
+        if let Some(ql) = &app.quicklook {
+            let _ = ql.tx.send(QuickLookEvent::Loaded {
                 seq: ql_seq,
                 path: entries[0].path.clone(),
-                page: p,
-                result: Box::new(Ok(make_pdf_page(p))),
+                fallback_bytes: entries[0].size,
+                result: Box::new(Ok(make_pdf_page(1))),
             });
         }
         app.poll_events(&ctx);
-        if let Some(ModalState::QuickLook(ql)) = &app.modal {
-            assert_eq!(
-                ql.pdf_pages.len(),
-                crate::state::QuickLookState::MAX_PDF_CACHED_PAGES
-            );
-            assert!(ql.pdf_pages.contains_key(&15));
-            assert!(ql.pdf_pages.contains_key(&1));
-            assert!(!ql.pdf_pages.contains_key(&14));
-            assert_eq!(ql.pdf_current_page, 1);
-        } else {
-            panic!("expected QuickLook modal");
+
+        // Stale seq PDF page event is dropped cleanly.
+        if let Some(ql) = &app.quicklook {
+            let _ = ql.tx.send(QuickLookEvent::PdfPageLoaded {
+                seq: ql_seq.saturating_sub(1),
+                path: entries[0].path.clone(),
+                page: 2,
+                result: Box::new(Ok(make_pdf_page(2))),
+            });
+        }
+        app.poll_events(&ctx);
+        if let Some(ql) = &app.quicklook {
+            assert!(!ql.state.pdf_pages.contains_key(&2));
         }
 
-        // PageDown / ] / + / - / 0 control PDF scrolling and zoom while keeping alpha.txt open.
-        dispatch_key(&mut app, &ctx, vec![key_event(Key::PageDown, Modifiers::NONE)]);
-        if let Some(ModalState::QuickLook(ql)) = &app.modal {
-            assert_eq!(ql.path, entries[0].path);
-            assert_eq!(ql.pdf_current_page, 2);
-            assert_eq!(ql.pdf_scroll_to_page, Some(2));
-        }
-        dispatch_key(&mut app, &ctx, vec![Event::Text("+".into())]);
-        if let Some(ModalState::QuickLook(ql)) = &app.modal {
-            assert!(!ql.pdf_fit_width);
-            assert!(ql.pdf_zoom_factor > 1.2);
-        }
-        dispatch_key(&mut app, &ctx, vec![Event::Text("0".into())]);
-        if let Some(ModalState::QuickLook(ql)) = &app.modal {
-            assert!(ql.pdf_fit_width);
-            assert!((ql.pdf_zoom_factor - 1.0).abs() < f32::EPSILON);
-        }
-
-        // ArrowRight still steps Quick Look to the next file and resets PDF cache state.
-        dispatch_key(&mut app, &ctx, vec![key_event(Key::ArrowRight, Modifiers::NONE)]);
-        match &app.modal {
-            Some(ModalState::QuickLook(ql)) => {
-                assert_eq!(ql.path, entries[1].path);
-                assert!(ql.pdf_pages.is_empty());
-                assert_eq!(ql.pdf_current_page, 1);
+        // Valid page loads populate the per-page texture cache and bound it at MAX_PDF_CACHED_PAGES.
+        if let Some(ql) = &app.quicklook {
+            for p in 2..=15 {
+                let _ = ql.tx.send(QuickLookEvent::PdfPageLoaded {
+                    seq: ql_seq,
+                    path: entries[0].path.clone(),
+                    page: p,
+                    result: Box::new(Ok(make_pdf_page(p))),
+                });
             }
-            _ => panic!("expected QuickLook modal"),
+        }
+        app.poll_events(&ctx);
+        if let Some(ql) = &app.quicklook {
+            assert_eq!(ql.state.pdf_pages.len(), QuickLookState::MAX_PDF_CACHED_PAGES);
+            assert!(ql.state.pdf_pages.contains_key(&15));
+            assert!(ql.state.pdf_pages.contains_key(&1));
+            assert!(!ql.state.pdf_pages.contains_key(&14));
+            assert_eq!(ql.state.pdf_current_page, 1);
+        } else {
+            panic!("expected QuickLook session");
+        }
+
+        fn dispatch_ql_key(app: &mut GlazaApp, ctx: &egui::Context, events: Vec<Event>) {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+                events,
+                ..Default::default()
+            };
+            let mut outcome = glaza_quicklook::QuickLookInputOutcome::default();
+            let mut out = ctx.run_ui(input, |ui| {
+                if let Some(ql) = &mut app.quicklook {
+                    outcome = process_quicklook_input(&mut ql.state, ui.ctx(), &[]);
+                }
+            });
+            out.textures_delta.clear();
+            if outcome.step_file != 0
+                && let Some(mut ql) = app.quicklook.take()
+            {
+                app.step_quick_look(&mut ql, outcome.step_file, ctx);
+                app.quicklook = Some(ql);
+            }
+        }
+
+        // PageDown / + / 0 control PDF scrolling and zoom while keeping alpha.txt open.
+        dispatch_ql_key(&mut app, &ctx, vec![key_event(Key::PageDown, Modifiers::NONE)]);
+        if let Some(ql) = &app.quicklook {
+            assert_eq!(ql.state.path, entries[0].path);
+            assert_eq!(ql.state.pdf_current_page, 2);
+            assert_eq!(ql.state.pdf_scroll_to_page, Some(2));
+        }
+        dispatch_ql_key(&mut app, &ctx, vec![Event::Text("+".into())]);
+        if let Some(ql) = &app.quicklook {
+            assert!(!ql.state.pdf_fit_width);
+            assert!(ql.state.pdf_zoom_factor > 1.2);
+        }
+        dispatch_ql_key(&mut app, &ctx, vec![Event::Text("0".into())]);
+        if let Some(ql) = &app.quicklook {
+            assert!(ql.state.pdf_fit_width);
+            assert!((ql.state.pdf_zoom_factor - 1.0).abs() < f32::EPSILON);
+        }
+
+        // ArrowRight steps Quick Look to the next file and resets PDF cache state.
+        dispatch_ql_key(&mut app, &ctx, vec![key_event(Key::ArrowRight, Modifiers::NONE)]);
+        match &app.quicklook {
+            Some(ql) => {
+                assert_eq!(ql.state.path, entries[1].path);
+                assert!(ql.state.pdf_pages.is_empty());
+                assert_eq!(ql.state.pdf_current_page, 1);
+            }
+            _ => panic!("expected QuickLook session"),
         }
     }
 }

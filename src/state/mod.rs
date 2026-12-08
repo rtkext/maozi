@@ -8,8 +8,8 @@ use glaza_yazi::{PluginBridgeOutput, Session, Snapshot};
 use std::time::Instant;
 
 pub(crate) use modal::{
-    ConfigEditorState, ContextTarget, CustomRuleDraft, ModalState, QuickLookState, SearchMode,
-    SettingsTab, SpotModalState,
+    ConfigEditorState, ContextTarget, CustomRuleDraft, ModalState, SearchMode, SettingsTab,
+    SpotModalState,
 };
 pub(crate) use pane::{HistoryOp, SplitMode, WorkspaceState};
 pub(crate) use preview_cache::{CachedPreview, PreviewController, PreviewState};
@@ -58,18 +58,6 @@ pub(crate) enum AppEvent {
         path: String,
         plugin: String,
         result: Result<PluginBridgeOutput, String>,
-    },
-    QuickLookLoaded {
-        seq: u64,
-        path: String,
-        fallback_bytes: u64,
-        result: Box<Result<PreviewData, String>>,
-    },
-    QuickLookPdfPageLoaded {
-        seq: u64,
-        path: String,
-        page: usize,
-        result: Box<Result<PreviewData, String>>,
     },
     Toast {
         text: String,

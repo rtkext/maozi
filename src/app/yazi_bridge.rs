@@ -1,23 +1,22 @@
 use super::GlazaApp;
 use crate::state::{
-    AppEvent, HistoryOp, ModalState, PreviewState, QuickLookState, SplitMode, TaskStatus,
+    AppEvent, HistoryOp, ModalState, PreviewState, SplitMode, TaskStatus,
 };
 use eframe::egui;
 use glaza_platform::{
     is_archive_path, list_applications_for_path, open_with_default, run_shell_command,
     toggle_quick_look,
 };
-use glaza_preview::{
-    PreviewData, PreviewLimits, read_pdf_page_from_source, read_preview_with_limits,
+use glaza_preview::PreviewData;
+use glaza_quicklook::{
+    QuickLookConfig, QuickLookEntry, QuickLookNav, QuickLookSession,
 };
 use glaza_yazi::{Action, Client, Entry, Snapshot, find_paste_conflicts};
 use glaza_yazi_config::expand_yazi_command;
 use std::{
-    fs,
     future::Future,
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
-    time::{Duration, Instant},
+    sync::{Arc, atomic::Ordering},
 };
 
 impl GlazaApp {
@@ -167,6 +166,7 @@ impl GlazaApp {
 
         if pane_id == self.workspace.active_pane {
             self.schedule_shared_preview(55, ctx);
+            self.sync_quicklook_to_hovered(ctx);
         }
         if let Some((clamped, paths)) = visual_paths {
             let Some((client, switch_to)) = self.ensure_tab_prefix(pane_id) else {
@@ -833,116 +833,49 @@ impl GlazaApp {
         }
     }
 
-    /// Cancels any in-flight Quick Look background worker so late responses cannot fire.
-    pub(crate) fn cancel_quick_look_loads(&mut self) {
-        self.ql_seq = self.ql_seq.wrapping_add(1);
-        self.latest_ql_seq.store(self.ql_seq, Ordering::Relaxed);
-    }
-
-    /// Toggle Glaza's built-in Quick Look window for the active pane's hovered entry.
-    pub(crate) fn trigger_quick_look(&mut self, ctx: &egui::Context) {
-        if let Some(ModalState::QuickLook(ql)) = &mut self.modal {
-            if ql.is_dirty() && !ql.confirm_discard {
-                ql.confirm_discard = true;
-                return;
-            }
-            self.cancel_quick_look_loads();
-            self.modal = None;
-            return;
+    fn entry_to_quicklook(entry: &Entry) -> QuickLookEntry {
+        QuickLookEntry {
+            path: entry.path.clone(),
+            name: entry.name.clone(),
+            size: entry.size,
+            mtime: entry.mtime,
         }
-        let Some(entry) = self.workspace.active_pane().hovered_entry().cloned() else {
-            return;
-        };
-        self.open_quick_look_for_entry(&entry, ctx);
     }
 
-    /// Populates `ql` for `entry`, reusing exact cached/live previews when warm and never leaking
-    /// stale previous-file `PreviewState` during cursor debounce or asynchronous loads.
-    pub(crate) fn load_quick_look_into(
-        &mut self,
-        ql: &mut QuickLookState,
-        entry: &Entry,
-        ctx: &egui::Context,
-    ) {
-        self.ql_seq = self.ql_seq.wrapping_add(1);
-        let seq = self.ql_seq;
-        self.latest_ql_seq.store(seq, Ordering::Relaxed);
-        *ql = QuickLookState::new_loading_with_seq(entry, seq);
-
-        let max_mb = self.glaza_config.ui.effective_quicklook_max_mb();
-        let limits = PreviewLimits::for_quicklook(max_mb);
-
+    fn quicklook_config(&self) -> QuickLookConfig {
         let show_hidden = self
             .workspace
             .active_pane()
             .snapshot
             .as_ref()
             .is_some_and(|s| s.pref.show_hidden);
+        QuickLookConfig {
+            max_file_mb: self.glaza_config.ui.effective_quicklook_max_mb(),
+            show_hidden,
+        }
+    }
 
-        let cache_exact_usable = |data: &PreviewData| match data {
-            // Do not reuse a Binary fallback from the 24 MB side pane when Quick Look allows larger files,
-            // and reload binary hex dumps when Quick Look allows more prefix bytes than the side pane.
-            PreviewData::Binary {
-                total_bytes, bytes, ..
-            } => {
-                *total_bytes > limits.max_image_bytes
-                    && bytes.len() >= (*total_bytes as usize).min(limits.max_hex_bytes)
-            }
-            PreviewData::Image {
-                orig_width,
-                orig_height,
-                tex_width,
-                tex_height,
-                total_bytes,
-                ..
-            }
-            | PreviewData::Video {
-                orig_width,
-                orig_height,
-                tex_width,
-                tex_height,
-                total_bytes,
-                ..
-            } => {
-                if *total_bytes > limits.max_image_bytes
-                    && matches!(data, PreviewData::Image { .. })
-                {
-                    return false;
-                }
-                let orig_max = (*orig_width).max(*orig_height);
-                let tex_max = (*tex_width).max(*tex_height);
-                // Reusable without reload when already at native pixels or at Quick Look resolution.
-                orig_max <= tex_max || tex_max >= limits.max_image_dim as usize
-            }
-            PreviewData::Pdf {
-                tex_width,
-                tex_height,
-                ..
-            } => (*tex_width).max(*tex_height) >= limits.max_pdf_dim as usize,
-            PreviewData::Text {
-                truncated: true,
-                total_bytes,
-                ..
-            }
-            | PreviewData::Document {
-                truncated: true,
-                total_bytes,
-                ..
-            } => *total_bytes <= limits.max_text_bytes as u64,
-            _ => true,
-        };
-
-        let cached_entry = self.preview.cache.iter().find(|c| {
-            c.path == entry.path && c.mtime == entry.mtime && c.show_hidden == show_hidden
-        });
-        let cached_hit = cached_entry.map(|c| (c.data.clone(), c.texture.clone()));
-
-        let live_hit = if cached_hit.is_none()
-            && self
-                .workspace
-                .active_pane()
-                .hovered_entry()
-                .is_some_and(|h| h.path == entry.path)
+    fn warm_preview_for_entry(
+        &self,
+        entry: &Entry,
+        show_hidden: bool,
+    ) -> Option<(Arc<PreviewData>, Option<egui::TextureHandle>)> {
+        let cached_hit = self
+            .preview
+            .cache
+            .iter()
+            .find(|c| {
+                c.path == entry.path && c.mtime == entry.mtime && c.show_hidden == show_hidden
+            })
+            .map(|c| (c.data.clone(), c.texture.clone()));
+        if cached_hit.is_some() {
+            return cached_hit;
+        }
+        if self
+            .workspace
+            .active_pane()
+            .hovered_entry()
+            .is_some_and(|h| h.path == entry.path)
             && let PreviewState::Loaded {
                 path: loaded_path,
                 mtime: loaded_mtime,
@@ -955,118 +888,86 @@ impl GlazaApp {
             && *loaded_mtime == entry.mtime
             && *loaded_hidden == show_hidden
         {
-            Some((data.clone(), texture.clone()))
-        } else {
-            None
-        };
-
-        if let Some((data, texture)) = cached_hit.or(live_hit) {
-            if cache_exact_usable(&data) {
-                ql.apply_preview(data, texture, entry.size);
-                return;
-            }
-            // If we have a lower-res 640px preview texture for the exact same file, show it
-            // immediately while Quick Look decodes the crisp 1280px texture in the background.
-            if data.raster_dimensions().is_some() && texture.is_some() {
-                ql.apply_preview(data, texture, entry.size);
-            }
+            return Some((data.clone(), texture.clone()));
         }
-
-        let path = entry.path.clone();
-        let fallback_bytes = entry.size;
-        let tx = self.tx.clone();
-        let ctx_clone = ctx.clone();
-        let latest_ql = self.latest_ql_seq.clone();
-        self.runtime.spawn(async move {
-            let res = read_preview_with_limits(&path, show_hidden, seq, Some(latest_ql), limits)
-                .await
-                .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(AppEvent::QuickLookLoaded {
-                seq,
-                path,
-                fallback_bytes,
-                result: Box::new(res),
-            });
-            ctx_clone.request_repaint();
-        });
+        None
     }
 
-    /// Opens the Quick Look modal for `entry`.
-    pub(crate) fn open_quick_look_for_entry(&mut self, entry: &Entry, ctx: &egui::Context) {
-        let mut ql = QuickLookState::new_loading(entry);
-        self.load_quick_look_into(&mut ql, entry, ctx);
-        self.modal = Some(ModalState::QuickLook(Box::new(ql)));
-    }
-
-    /// Queues an asynchronous high-DPI render for 1-based `target_page` without cancelling
-    /// sibling visible pages of the currently open PDF document.
-    pub(crate) fn request_quick_look_pdf_page(
-        &mut self,
-        ql: &mut QuickLookState,
-        target_page: usize,
-        ctx: &egui::Context,
-    ) {
-        if ql.pdf_pages.contains_key(&target_page) || !ql.pdf_pending.insert(target_page) {
+    /// Toggle Glaza's standalone Quick Look viewport for the active pane's hovered entry.
+    pub(crate) fn trigger_quick_look(&mut self, ctx: &egui::Context) {
+        if let Some(ql) = &mut self.quicklook {
+            if ql.request_close() {
+                self.quicklook = None;
+            }
             return;
         }
-        let seq = ql.seq;
-        let max_mb = self.glaza_config.ui.effective_quicklook_max_mb();
-        let limits = PreviewLimits::for_quicklook(max_mb);
-        let path = ql.path.clone();
-        let source_pdf_bytes = match ql.data.as_ref() {
-            PreviewData::Pdf {
-                source_pdf_bytes, ..
-            } => source_pdf_bytes.clone(),
-            _ => None,
+        let Some(entry) = self.workspace.active_pane().hovered_entry().cloned() else {
+            return;
         };
-        let tx = self.tx.clone();
-        let ctx_clone = ctx.clone();
-        let latest_ql = self.latest_ql_seq.clone();
-        self.runtime.spawn(async move {
-            let res = read_pdf_page_from_source(
-                &path,
-                source_pdf_bytes,
-                target_page,
-                seq,
-                Some(latest_ql),
-                limits,
-            )
-            .await
-            .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(AppEvent::QuickLookPdfPageLoaded {
-                seq,
-                path,
-                page: target_page,
-                result: Box::new(res),
-            });
-            ctx_clone.request_repaint();
-        });
+        self.open_quick_look_for_entry(&entry, ctx);
     }
 
-    /// Returns `(has_prev, has_next)` for stepping through visible pane entries inside Quick Look.
-    pub(crate) fn quick_look_nav_bounds(&self, current_path: &str) -> (bool, bool) {
+    /// Opens or updates Quick Look for `entry`, reusing cached/live previews when warm.
+    pub(crate) fn open_quick_look_for_entry(&mut self, entry: &Entry, ctx: &egui::Context) {
+        let cfg = self.quicklook_config();
+        let warm = self.warm_preview_for_entry(entry, cfg.show_hidden);
+        let ql_entry = Self::entry_to_quicklook(entry);
+        let mut ql = self
+            .quicklook
+            .take()
+            .unwrap_or_else(|| QuickLookSession::new(self.runtime.clone(), &ql_entry));
+        ql.load_entry(&ql_entry, cfg, warm, ctx);
+        self.quicklook = Some(ql);
+    }
+
+    /// Keeps an already-open Quick Look viewport synced when the active pane cursor moves.
+    pub(crate) fn sync_quicklook_to_hovered(&mut self, ctx: &egui::Context) {
+        if self
+            .quicklook
+            .as_ref()
+            .is_none_or(|ql| ql.state.is_dirty())
+        {
+            return;
+        }
+        let Some(entry) = self.workspace.active_pane().hovered_entry().cloned() else {
+            return;
+        };
+        let same_path = self
+            .quicklook
+            .as_ref()
+            .is_some_and(|ql| ql.state.path == entry.path);
+        if !same_path {
+            self.open_quick_look_for_entry(&entry, ctx);
+        }
+    }
+
+    /// Returns navigation availability for stepping through visible pane entries inside Quick Look.
+    pub(crate) fn quick_look_nav_bounds(&self, current_path: &str) -> QuickLookNav {
         let visible = self.workspace.active_pane().visible_entries();
         let Some(pos) = visible.iter().position(|(_, e)| e.path == current_path) else {
-            return (false, false);
+            return QuickLookNav::default();
         };
-        (pos > 0, pos + 1 < visible.len())
+        QuickLookNav {
+            has_prev: pos > 0,
+            has_next: pos + 1 < visible.len(),
+        }
     }
 
-    /// Steps Quick Look to the previous (`-1`) or next (`+1`) visible entry in the active pane.
+    /// Steps Quick Look `ql` to the previous (`-1`) or next (`+1`) visible entry in the active pane.
     pub(crate) fn step_quick_look(
         &mut self,
-        ql: &mut QuickLookState,
+        ql: &mut QuickLookSession,
         delta: isize,
         ctx: &egui::Context,
     ) {
-        if ql.is_dirty() {
-            ql.confirm_discard = true;
+        if ql.state.is_dirty() {
+            ql.state.confirm_discard = true;
             return;
         }
         let pane_id = self.workspace.active_pane;
         let next = {
             let visible = self.workspace.panes[pane_id].visible_entries();
-            let Some(pos) = visible.iter().position(|(_, e)| e.path == ql.path) else {
+            let Some(pos) = visible.iter().position(|(_, e)| e.path == ql.state.path) else {
                 return;
             };
             let target = pos as isize + delta;
@@ -1077,29 +978,48 @@ impl GlazaApp {
             (orig_idx, entry.clone())
         };
         self.move_cursor_to(pane_id, next.0, ctx);
-        self.load_quick_look_into(ql, &next.1, ctx);
+        let cfg = self.quicklook_config();
+        let warm = self.warm_preview_for_entry(&next.1, cfg.show_hidden);
+        ql.load_entry(&Self::entry_to_quicklook(&next.1), cfg, warm, ctx);
     }
 
-    /// Saves Quick Look's editable text buffer back to disk and refreshes the preview cache/pane.
-    pub(crate) fn save_quick_look(&mut self, ql: &mut QuickLookState, ctx: &egui::Context) {
-        let Some(content) = ql.text_buffer.clone() else {
+    /// Renders and services the independent Quick Look OS viewport when open.
+    pub(crate) fn draw_quicklook(&mut self, ctx: &egui::Context) {
+        let Some(mut ql) = self.quicklook.take() else {
             return;
         };
-        match fs::write(&ql.path, content.as_bytes()) {
-            Ok(()) => {
-                ql.total_bytes = content.len() as u64;
-                ql.text_original = content;
-                ql.save_error = None;
-                ql.confirm_discard = false;
-                ql.save_flash_until = Some(Instant::now() + Duration::from_secs(2));
-                self.preview.invalidate_path(&ql.path);
-                let pane_id = self.workspace.active_pane;
-                self.dispatch_pane(pane_id, Action::Refresh, HistoryOp::None, ctx);
-                self.schedule_shared_preview(0, ctx);
-            }
-            Err(err) => {
-                ql.save_error = Some(format!("Save failed: {err}"));
-            }
+        let nav = self.quick_look_nav_bounds(&ql.state.path);
+        let cfg = self.quicklook_config();
+        let out = ql.show_viewport(ctx, &self.ql_palette, nav, cfg, &[]);
+
+        if let Some(saved_path) = out.saved_path {
+            self.preview.invalidate_path(&saved_path);
+            let pane_id = self.workspace.active_pane;
+            self.dispatch_pane(pane_id, Action::Refresh, HistoryOp::None, ctx);
+            self.schedule_shared_preview(0, ctx);
         }
+
+        if let Some(open_path) = out.open_with_path {
+            if let Some(entry) = self
+                .workspace
+                .active_pane()
+                .visible_entries()
+                .into_iter()
+                .find(|(_, e)| e.path == open_path)
+                .map(|(_, e)| e.clone())
+            {
+                self.open_with_modal(&entry);
+            }
+            return;
+        }
+
+        if out.close {
+            return;
+        }
+
+        if out.step_file != 0 {
+            self.step_quick_look(&mut ql, out.step_file, ctx);
+        }
+        self.quicklook = Some(ql);
     }
 }

@@ -1,7 +1,6 @@
-use crate::ui::{format::format_size, theme_bridge::UiTheme};
+use crate::ui::theme_bridge::UiTheme;
 use eframe::egui::{
-    self, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, ScrollArea, Stroke,
-    TextFormat, Ui, Vec2, text::LayoutJob,
+    self, Color32, CornerRadius, Frame, Margin, Pos2, Rect, RichText, Stroke, Ui, Vec2,
 };
 use std::path::Path;
 
@@ -198,89 +197,5 @@ pub(crate) fn draw_hex_dump(
     font_size: f32,
     t: &UiTheme,
 ) {
-    if bytes.is_empty() {
-        ui.centered_and_justified(|ui| {
-            ui.label(
-                RichText::new(if total_bytes == 0 {
-                    "Empty binary file (0 B)"
-                } else {
-                    "Binary preview unavailable"
-                })
-                .monospace()
-                .color(t.text_muted),
-            );
-        });
-        return;
-    }
-
-    if (bytes.len() as u64) < total_bytes {
-        ui.label(
-            RichText::new(format!(
-                "Showing first {} of {} ({} bytes)",
-                format_size(bytes.len() as u64),
-                format_size(total_bytes),
-                total_bytes
-            ))
-            .monospace()
-            .size(11.0)
-            .color(t.amber),
-        );
-        ui.add_space(3.0);
-    }
-
-    let font = FontId::monospace(font_size);
-    let row_h = (font_size + 5.0).max(16.0);
-    let row_count = bytes.len().div_ceil(16);
-
-    ScrollArea::both()
-        .id_salt(id_salt)
-        .auto_shrink([false, false])
-        .show_rows(ui, row_h, row_count, |ui, range| {
-            let fmt = |color: Color32| TextFormat {
-                font_id: font.clone(),
-                color,
-                ..Default::default()
-            };
-            let muted = fmt(t.text_muted);
-            let normal = fmt(t.text);
-            let bright = fmt(t.text_bright);
-            let dim = fmt(t.text_dim);
-
-            for row_idx in range {
-                let start = row_idx * 16;
-                let chunk = &bytes[start..(start + 16).min(bytes.len())];
-                let mut job = LayoutJob::default();
-                job.append(&format!("{start:08x}   "), 0.0, muted.clone());
-
-                for col in 0..16 {
-                    if let Some(&b) = chunk.get(col) {
-                        let byte_fmt = if b == 0 {
-                            muted.clone()
-                        } else if (0x20..=0x7e).contains(&b) {
-                            bright.clone()
-                        } else {
-                            normal.clone()
-                        };
-                        job.append(&format!("{b:02x}"), 0.0, byte_fmt);
-                    } else {
-                        job.append("  ", 0.0, muted.clone());
-                    }
-                    if col + 1 < 16 {
-                        job.append(" ", 0.0, muted.clone());
-                    }
-                }
-
-                job.append("   ", 0.0, muted.clone());
-                let ascii: String = chunk
-                    .iter()
-                    .map(|&b| if (0x20..=0x7e).contains(&b) { b as char } else { '.' })
-                    .collect();
-                job.append(&ascii, 0.0, dim.clone());
-
-                ui.horizontal(|ui| {
-                    ui.add_space(6.0);
-                    ui.add(egui::Label::new(job).selectable(true));
-                });
-            }
-        });
+    glaza_quicklook::draw_hex_dump(ui, id_salt, bytes, total_bytes, font_size, &t.to_ql_palette());
 }

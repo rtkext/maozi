@@ -1,22 +1,5 @@
+pub(crate) use glaza_quicklook::format_size;
 use glaza_yazi::Entry;
-
-pub(crate) fn format_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        return format!("{bytes}B");
-    }
-    let units = ["K", "M", "G", "T"];
-    let mut val = bytes as f64 / 1024.0;
-    let mut u = 0usize;
-    while val >= 1024.0 && u < units.len() - 1 {
-        val /= 1024.0;
-        u += 1;
-    }
-    if val >= 10.0 {
-        format!("{}{}", val.round() as u64, units[u])
-    } else {
-        format!("{val:.1}{}", units[u])
-    }
-}
 
 pub(crate) fn format_time(secs: f64) -> String {
     let s = secs as i64;

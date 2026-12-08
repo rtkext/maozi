@@ -35,7 +35,6 @@ pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
     let is_custom_chrome = matches!(
         modal,
         ModalState::Settings { .. }
-            | ModalState::QuickLook(..)
             | ModalState::Find { .. }
             | ModalState::Search { .. }
             | ModalState::Zoxide { .. }
@@ -70,7 +69,7 @@ pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
 
     if is_custom_chrome {
         win = win.title_bar(false);
-        if matches!(modal, ModalState::Settings { .. } | ModalState::QuickLook(..)) {
+        if matches!(modal, ModalState::Settings { .. }) {
             win = win
                 .default_size(Vec2::new(880.0, 600.0))
                 .min_width(580.0)
@@ -233,9 +232,6 @@ pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
                 write_to_yazi,
                 custom_rule,
             ),
-            ModalState::QuickLook(ql) => {
-                inspect::draw_quick_look(&mut mc, ui, ql);
-            }
         }
     });
 
@@ -395,13 +391,12 @@ fn modal_window_id(modal: &ModalState) -> &'static str {
         ModalState::Tasks => "modal_tasks",
         ModalState::Search { .. } => "modal_search",
         ModalState::Settings { .. } => "modal_settings",
-        ModalState::QuickLook(..) => "modal_quick_look",
     }
 }
 
 fn default_modal_pos(ctx: &egui::Context, modal: &ModalState) -> Pos2 {
     let vp = ctx.content_rect();
-    let est = if matches!(modal, ModalState::Settings { .. } | ModalState::QuickLook(..)) {
+    let est = if matches!(modal, ModalState::Settings { .. }) {
         Vec2::new(880.0, 600.0)
     } else if matches!(
         modal,
@@ -451,7 +446,6 @@ fn modal_title(modal: &ModalState) -> String {
         ModalState::Tasks => "Background Tasks (w)".to_owned(),
         ModalState::Search { .. } => "Deep Search".to_owned(),
         ModalState::Settings { .. } => "glaza config".to_owned(),
-        ModalState::QuickLook(ql) => format!("Quick Look — {}", ql.name),
     }
 }
 
@@ -460,7 +454,6 @@ fn is_resizable(modal: &ModalState) -> bool {
         modal,
         ModalState::Settings { .. }
             | ModalState::Search { .. }
-            | ModalState::QuickLook(..)
             | ModalState::BulkRename { .. }
             | ModalState::Shell { .. }
             | ModalState::Zoxide { .. }
@@ -470,7 +463,7 @@ fn is_resizable(modal: &ModalState) -> bool {
 }
 
 fn modal_default_width(modal: &ModalState) -> f32 {
-    if matches!(modal, ModalState::Settings { .. } | ModalState::QuickLook(..)) {
+    if matches!(modal, ModalState::Settings { .. }) {
         860.0
     } else if matches!(
         modal,
@@ -492,11 +485,9 @@ mod tests {
     use super::draw_modals;
     use crate::{
         app::GlazaApp,
-        state::{CustomRuleDraft, ModalState, QuickLookState, SettingsTab},
+        state::{CustomRuleDraft, ModalState, SettingsTab},
     };
     use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
-    use glaza_preview::PreviewData;
-    use glaza_yazi::Entry;
     use glaza_yazi_config::{GlazaConfig, YaziConfig};
     use std::sync::Arc;
 
@@ -601,49 +592,7 @@ mod tests {
             "Settings modal did not move cleanly: before={s_before:?} after={s_after:?}"
         );
 
-        // 3. Quick Look modal (and switching files preserves dragged position)
-        let entry_a = Entry {
-            name: "alpha.txt".to_owned(),
-            path: "/tmp/alpha.txt".to_owned(),
-            dir: false,
-            hidden: false,
-            link: false,
-            link_to: None,
-            exec: false,
-            size: 12,
-            mtime: None,
-            btime: None,
-            perm: None,
-            owner: None,
-            badge: None,
-        };
-        let mut ql = QuickLookState::new_loading(&entry_a);
-        ql.apply_preview(
-            Arc::new(PreviewData::Text {
-                language: "text".to_owned(),
-                content: "hello".to_owned(),
-                lines: 1,
-                total_bytes: 5,
-                truncated: false,
-            }),
-            None,
-            5,
-        );
-        app.modal = Some(ModalState::QuickLook(Box::new(ql)));
-        run_frame(&mut app, &ctx, Vec::new());
-        let (q_before, q_after) = drag_header(&mut app, &ctx, "modal_quick_look", -80.0, 45.0);
-        assert!(
-            (q_after.x - q_before.x + 80.0).abs() < 2.0
-                && (q_after.y - q_before.y - 45.0).abs() < 2.0,
-            "Quick Look modal did not move cleanly: before={q_before:?} after={q_after:?}"
-        );
-
-        if let Some(ModalState::QuickLook(ql_mut)) = &mut app.modal {
-            ql_mut.name = "beta.txt".to_owned();
-            ql_mut.path = "/tmp/beta.txt".to_owned();
-        }
-        run_frame(&mut app, &ctx, Vec::new());
-        // 4. Terminal-styled Shell & Search modals
+        // 3. Terminal-styled Shell & Search modals
         app.modal = Some(ModalState::Shell {
             cmd: "ls -la".to_owned(),
             interactive: true,

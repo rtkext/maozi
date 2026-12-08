@@ -19,6 +19,7 @@ use crate::{
 use eframe::egui::{self, Ui};
 use glaza_keymap::KeymapStore;
 use glaza_platform::{DiscoveredFont, QuickLookHandle, discover_system_fonts, home_directory};
+use glaza_quicklook::{QuickLookPalette, QuickLookSession};
 use glaza_theme::ThemeManager;
 use glaza_yazi::{Action, Client, Session};
 use glaza_yazi_config::{GlazaConfig, YaziConfig};
@@ -27,7 +28,6 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::AtomicU64,
         mpsc::{self, Receiver, Sender},
     },
     time::{Duration, Instant},
@@ -50,8 +50,8 @@ pub(crate) struct GlazaApp {
     pub(crate) workspace: WorkspaceState,
     pub(crate) nav_input: NavInputState,
     pub(crate) preview: PreviewController,
-    pub(crate) ql_seq: u64,
-    pub(crate) latest_ql_seq: Arc<AtomicU64>,
+    pub(crate) quicklook: Option<QuickLookSession>,
+    pub(crate) ql_palette: QuickLookPalette,
 
     pub(crate) keymap: KeymapStore,
     pub(crate) theme_mgr: ThemeManager,
@@ -120,6 +120,7 @@ impl GlazaApp {
         let theme_mgr = ThemeManager::load_with_config(&glaza_config);
         apply_to_egui(&theme_mgr.theme, ctx, true);
         let ui_theme = UiTheme::from(&theme_mgr.theme);
+        let ql_palette = QuickLookPalette::from(&theme_mgr.theme);
 
         let (stage_ratio, parent_ratio) = compute_workspace_ratios(yazi_config.mgr.ratio);
         let font_draft = glaza_config.ui.font_family.clone().unwrap_or_default();
@@ -152,8 +153,8 @@ impl GlazaApp {
             workspace: WorkspaceState::new(stage_ratio, parent_ratio),
             nav_input: NavInputState::default(),
             preview,
-            ql_seq: 0,
-            latest_ql_seq: Arc::new(AtomicU64::new(0)),
+            quicklook: None,
+            ql_palette,
             keymap,
             theme_mgr,
             ui_theme,
@@ -209,6 +210,7 @@ impl GlazaApp {
         self.theme_mgr.set_theme(id, &mut self.glaza_config);
         apply_to_egui(&self.theme_mgr.theme, ctx, false);
         self.ui_theme = UiTheme::from(&self.theme_mgr.theme);
+        self.ql_palette = QuickLookPalette::from(&self.theme_mgr.theme);
     }
 
     pub(crate) fn reload_theme(&mut self, ctx: &egui::Context) {
@@ -217,6 +219,7 @@ impl GlazaApp {
         self.font_error = None;
         apply_to_egui(&self.theme_mgr.theme, ctx, true);
         self.ui_theme = UiTheme::from(&self.theme_mgr.theme);
+        self.ql_palette = QuickLookPalette::from(&self.theme_mgr.theme);
     }
 
     pub(crate) fn apply_ui_config(&mut self, ctx: &egui::Context, reload_font: bool) {
@@ -224,6 +227,7 @@ impl GlazaApp {
         self.theme_mgr.reload(&self.glaza_config);
         apply_to_egui(&self.theme_mgr.theme, ctx, reload_font);
         self.ui_theme = UiTheme::from(&self.theme_mgr.theme);
+        self.ql_palette = QuickLookPalette::from(&self.theme_mgr.theme);
     }
 
     pub(crate) fn apply_mgr_overlay_live(&mut self, ctx: &egui::Context) {
@@ -390,5 +394,6 @@ impl eframe::App for GlazaApp {
         ui::context_menu::draw_context_menu(self, &ctx);
         ui::which_key::draw_which_popup(self, &ctx);
         ui::modals::draw_modals(self, &ctx);
+        self.draw_quicklook(&ctx);
     }
 }

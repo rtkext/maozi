@@ -1,35 +1,9 @@
-use eframe::egui::{
-    self, Color32, FontFamily, FontId, Stroke, TextFormat, text::LayoutJob,
+use eframe::egui::{self, Color32, FontFamily, FontId, Stroke};
+pub(crate) use glaza_quicklook::{
+    QuickLookPalette, QuickLookSyntaxPalette as UiSyntaxPalette,
+    apply_monospace_font as try_apply_font, highlight_to_layout_job, to_color32,
 };
-use glaza_platform::{read_validated_font_bytes, resolve_and_validate_font};
-use glaza_preview::{TokenKind, highlight_line};
-use glaza_theme::{GlazaTheme, RgbaColor, SyntaxPalette, blend_color};
-use std::{env, path::PathBuf, sync::Arc};
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct UiSyntaxPalette {
-    pub normal: Color32,
-    pub keyword: Color32,
-    pub string: Color32,
-    pub number: Color32,
-    pub comment: Color32,
-    pub key: Color32,
-    pub ty: Color32,
-}
-
-impl From<&SyntaxPalette> for UiSyntaxPalette {
-    fn from(s: &SyntaxPalette) -> Self {
-        Self {
-            normal: to_color32(s.normal),
-            keyword: to_color32(s.keyword),
-            string: to_color32(s.string),
-            number: to_color32(s.number),
-            comment: to_color32(s.comment),
-            key: to_color32(s.key),
-            ty: to_color32(s.ty),
-        }
-    }
-}
+use glaza_theme::{GlazaTheme, blend_color};
 
 #[derive(Debug, Clone)]
 pub(crate) struct UiTheme {
@@ -130,8 +104,29 @@ impl From<&GlazaTheme> for UiTheme {
     }
 }
 
-pub(crate) fn to_color32(c: RgbaColor) -> Color32 {
-    Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
+impl UiTheme {
+    pub(crate) fn to_ql_palette(&self) -> QuickLookPalette {
+        QuickLookPalette {
+            is_light: self.is_light,
+            bg: self.bg,
+            panel_bg: self.panel_bg,
+            elevated_bg: self.elevated_bg,
+            border: self.border,
+            border_strong: self.border_strong,
+            text: self.text,
+            text_bright: self.text_bright,
+            text_dim: self.text_dim,
+            text_muted: self.text_muted,
+            accent: self.accent,
+            accent_ink: self.accent_ink,
+            blue: self.blue,
+            cyan: self.cyan,
+            green: self.green,
+            amber: self.amber,
+            red: self.red,
+            syntax: self.syntax,
+        }
+    }
 }
 
 pub(crate) fn apply_to_egui(theme: &GlazaTheme, ctx: &egui::Context, reload_font: bool) {
@@ -181,154 +176,4 @@ pub(crate) fn apply_to_egui(theme: &GlazaTheme, ctx: &egui::Context, reload_font
         ..Default::default()
     };
     ctx.set_style_of(base_theme, style);
-}
-
-/// Validates and loads `preferred_font` into `ctx`, or resets to the bundled/default font when `None`.
-pub(crate) fn try_apply_font(
-    ctx: &egui::Context,
-    preferred_font: Option<&str>,
-) -> Result<(), String> {
-    if let Some(spec) = preferred_font.map(str::trim).filter(|s| !s.is_empty()) {
-        let (_path, bytes) = resolve_and_validate_font(spec)?;
-        install_font_bytes(ctx, bytes);
-        return Ok(());
-    }
-
-    let mut defaults = Vec::new();
-    if let Some(home) = env::var_os("HOME") {
-        let h = PathBuf::from(home);
-        defaults.push(h.join("Library/Fonts/CascadiaCode.ttf"));
-        defaults.push(h.join("Library/Fonts/JetBrainsMono-Regular.ttf"));
-    }
-    defaults.push(PathBuf::from("/Library/Fonts/CascadiaCode.ttf"));
-
-    for path in defaults {
-        if let Ok(bytes) = read_validated_font_bytes(&path) {
-            install_font_bytes(ctx, bytes);
-            return Ok(());
-        }
-    }
-
-    ctx.set_fonts(egui::FontDefinitions::default());
-    Ok(())
-}
-
-fn install_font_bytes(ctx: &egui::Context, bytes: Vec<u8>) {
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "glaza_mono".to_owned(),
-        Arc::new(egui::FontData::from_owned(bytes)),
-    );
-    fonts
-        .families
-        .entry(FontFamily::Monospace)
-        .or_default()
-        .insert(0, "glaza_mono".to_owned());
-    fonts
-        .families
-        .entry(FontFamily::Proportional)
-        .or_default()
-        .insert(0, "glaza_mono".to_owned());
-    ctx.set_fonts(fonts);
-}
-
-fn token_color(kind: TokenKind, palette: &UiSyntaxPalette) -> Color32 {
-    match kind {
-        TokenKind::Normal => palette.normal,
-        TokenKind::Keyword => palette.keyword,
-        TokenKind::String => palette.string,
-        TokenKind::Number => palette.number,
-        TokenKind::Comment => palette.comment,
-        TokenKind::Key => palette.key,
-        TokenKind::Type => palette.ty,
-    }
-}
-
-pub(crate) fn highlight_to_layout_job(
-    line: &str,
-    language: &str,
-    font: &FontId,
-    palette: &UiSyntaxPalette,
-) -> LayoutJob {
-    let highlighted = highlight_line(line, language);
-    let mut job = LayoutJob::default();
-    let fmt = |color: Color32| TextFormat {
-        font_id: font.clone(),
-        color,
-        ..Default::default()
-    };
-    if highlighted.spans.is_empty() {
-        job.append(&highlighted.display_text, 0.0, fmt(palette.normal));
-        return job;
-    }
-    for span in highlighted.spans {
-        job.append(
-            &highlighted.display_text[span.start..span.end],
-            0.0,
-            fmt(token_color(span.kind, palette)),
-        );
-    }
-    job
-}
-
-/// Builds a syntax-colored [`LayoutJob`] whose text matches `source` byte-for-byte for editable `TextEdit`.
-pub(crate) fn build_multiline_highlight_job(
-    source: &str,
-    language: &str,
-    font: &FontId,
-    palette: &UiSyntaxPalette,
-) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    let fmt = |color: Color32| TextFormat {
-        font_id: font.clone(),
-        color,
-        ..Default::default()
-    };
-    if source.len() > 128 * 1024 {
-        job.append(source, 0.0, fmt(palette.normal));
-        return job;
-    }
-    for raw_seg in source.split_inclusive('\n') {
-        let (line_body, has_nl) = match raw_seg.strip_suffix('\n') {
-            Some(body) => (body, true),
-            None => (raw_seg, false),
-        };
-        if !line_body.is_empty() {
-            let highlighted = highlight_line(line_body, language);
-            if highlighted.display_text == line_body && !highlighted.spans.is_empty() {
-                for span in highlighted.spans {
-                    job.append(
-                        &highlighted.display_text[span.start..span.end],
-                        0.0,
-                        fmt(token_color(span.kind, palette)),
-                    );
-                }
-            } else {
-                job.append(line_body, 0.0, fmt(palette.normal));
-            }
-        }
-        if has_nl {
-            job.append("\n", 0.0, fmt(palette.normal));
-        }
-    }
-    job
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{UiTheme, build_multiline_highlight_job};
-    use eframe::egui::FontId;
-    use glaza_theme::GlazaTheme;
-
-    #[test]
-    fn multiline_highlight_job_preserves_exact_source_bytes() {
-        let theme = UiTheme::from(&GlazaTheme::kaku_oled());
-        let font = FontId::monospace(12.5);
-        let long_line = "x".repeat(4500);
-        let sample = format!(
-            "# comment line\nexport CLOUD_CODE_URL=\"https://example.com\"\n\n\tindented = true\n{long_line}\nend"
-        );
-        let job = build_multiline_highlight_job(&sample, "sh", &font, &theme.syntax);
-        assert_eq!(job.text, sample);
-    }
 }
