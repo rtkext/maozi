@@ -4,6 +4,7 @@ pub mod modals;
 pub mod pane;
 pub mod preview_pane;
 pub mod statusbar;
+pub mod svg_icons;
 pub mod theme_bridge;
 pub mod toolbar;
 pub mod topbar;

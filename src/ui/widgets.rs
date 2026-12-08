@@ -117,26 +117,6 @@ pub(crate) fn paint_entry_icon(
     painter.rect_stroke(doc, 1.5, Stroke::new(1.2, accent), egui::StrokeKind::Inside);
 }
 
-pub(crate) fn paint_gear_icon(
-    painter: &egui::Painter,
-    center: Pos2,
-    radius: f32,
-    color: Color32,
-) {
-    let tooth_r = radius;
-    let body_r = radius * 0.70;
-    let hole_r = radius * 0.30;
-    painter.circle_stroke(center, body_r, Stroke::new(1.5, color));
-    painter.circle_stroke(center, hole_r, Stroke::new(1.2, color));
-    for i in 0..8 {
-        let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
-        let dir = Vec2::new(angle.cos(), angle.sin());
-        let p0 = center + dir * (body_r * 0.85);
-        let p1 = center + dir * tooth_r;
-        painter.line_segment([p0, p1], Stroke::new(1.7, color));
-    }
-}
-
 pub(crate) fn meta_row(ui: &mut Ui, label_w: f32, label: &str, value: &str, t: &UiTheme) {
     ui.allocate_ui_with_layout(
         Vec2::new(label_w, 16.0),
