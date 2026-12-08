@@ -15,6 +15,7 @@ pub(crate) enum SearchMode {
 pub(crate) enum SettingsTab {
     General,
     Appearance,
+    Toolbar,
     Keybindings,
     Plugins,
     ConfigFiles,

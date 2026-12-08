@@ -3,6 +3,7 @@ mod config_files;
 mod general;
 mod keybindings;
 mod plugins;
+mod toolbar;
 mod widgets;
 
 use super::ModalCtx;
@@ -189,9 +190,10 @@ fn draw_sidebar_rail(
                 let items = [
                     (SettingsTab::General, "1", "General", "[mgr] / [preview]"),
                     (SettingsTab::Appearance, "2", "Appearance", "theme & font"),
-                    (SettingsTab::Keybindings, "3", "Keybindings", "keymap.toml"),
-                    (SettingsTab::Plugins, "4", "Plugins", "init.lua / .yazi"),
-                    (SettingsTab::ConfigFiles, "5", "Config Files", "yazi + glaza"),
+                    (SettingsTab::Toolbar, "3", "Toolbar", "items & SVG icons"),
+                    (SettingsTab::Keybindings, "4", "Keybindings", "keymap.toml"),
+                    (SettingsTab::Plugins, "5", "Plugins", "init.lua / .yazi"),
+                    (SettingsTab::ConfigFiles, "6", "Config Files", "yazi + glaza"),
                 ];
 
                 for (item_tab, num, title, sub) in items {
@@ -339,6 +341,9 @@ fn draw_content_pane(
                                 }
                                 SettingsTab::Appearance => {
                                     appearance::draw_appearance_tab(mc, ui, t);
+                                }
+                                SettingsTab::Toolbar => {
+                                    toolbar::draw_toolbar_tab(mc, ui, t);
                                 }
                                 SettingsTab::Keybindings => {
                                     keybindings::draw_keybindings_tab(
@@ -490,6 +495,7 @@ mod tests {
         for tab in [
             SettingsTab::General,
             SettingsTab::Appearance,
+            SettingsTab::Toolbar,
             SettingsTab::Keybindings,
             SettingsTab::Plugins,
             SettingsTab::ConfigFiles,
@@ -653,5 +659,46 @@ mod tests {
             assert_eq!(app.font_draft, "");
             run_ui_frame(&mut app, &ctx, Vec::new());
         }
+    }
+
+    #[test]
+    fn toolbar_renders_all_styles_and_custom_item_layouts() {
+        use glaza_yazi_config::{TOOLBAR_ITEM_CATALOG, ToolbarConfig, ToolbarStyle, compact_icon_preset};
+        let ctx = egui::Context::default();
+        let (_root, _yazi_dir, glaza_dir, mut app) = isolated_test_app(&ctx, "");
+
+        let configs = [
+            ToolbarConfig::default(),
+            compact_icon_preset(),
+            ToolbarConfig {
+                style: ToolbarStyle::TextOnly,
+                items: TOOLBAR_ITEM_CATALOG.iter().map(|d| d.id).collect(),
+            },
+            ToolbarConfig {
+                style: ToolbarStyle::IconsOnly,
+                items: vec![
+                    glaza_yazi_config::ToolbarItemId::Create,
+                    glaza_yazi_config::ToolbarItemId::Spacer,
+                    glaza_yazi_config::ToolbarItemId::Settings,
+                ],
+            },
+        ];
+
+        for cfg in configs {
+            app.glaza_config.toolbar = cfg.clone();
+            app.glaza_config.save_config_toml();
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1400.0, 900.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                crate::ui::toolbar::draw_toolbar(&mut app, ui);
+            });
+            out.textures_delta.clear();
+        }
+
+        let persisted = GlazaConfig::load_from_dir(&glaza_dir);
+        assert_eq!(persisted.toolbar.style, ToolbarStyle::IconsOnly);
+        assert_eq!(persisted.toolbar.items.len(), 3);
     }
 }
