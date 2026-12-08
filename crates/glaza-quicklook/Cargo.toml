@@ -1,0 +1,22 @@
+[package]
+name = "glaza-quicklook"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["standalone"]
+standalone = ["dep:eframe"]
+
+[dependencies]
+glaza-platform = { path = "../glaza-platform" }
+glaza-preview = { path = "../glaza-preview" }
+glaza-theme = { path = "../glaza-theme" }
+
+egui = "0.38"
+eframe = { version = "0.38", optional = true }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync"] }
+
+[[bin]]
+name = "glaza-ql"
+path = "src/bin/glaza_ql.rs"
+required-features = ["standalone"]

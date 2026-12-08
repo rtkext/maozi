@@ -1309,6 +1309,7 @@ dependencies = [
  "glaza-keymap",
  "glaza-platform",
  "glaza-preview",
+ "glaza-quicklook",
  "glaza-theme",
  "glaza-yazi",
  "glaza-yazi-config",
@@ -1341,6 +1342,18 @@ dependencies = [
  "glaza-platform",
  "image",
  "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "glaza-quicklook"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "glaza-platform",
+ "glaza-preview",
+ "glaza-theme",
  "tokio",
 ]
 

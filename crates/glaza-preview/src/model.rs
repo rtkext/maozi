@@ -10,8 +10,8 @@ pub const MAX_TEXT_LINES: usize = 2000;
 pub const MAX_IMAGE_BYTES: u64 = 24 * 1024 * 1024;
 /// Maximum width or height (in pixels) for downscaled side-pane preview images.
 pub const MAX_PREVIEW_IMAGE_DIM: u32 = 640;
-/// Maximum width or height (in pixels) for Quick Look modal images.
-pub const MAX_QUICKLOOK_IMAGE_DIM: u32 = 1280;
+/// Maximum width or height (in pixels) for Quick Look modal images (Retina-ready).
+pub const MAX_QUICKLOOK_IMAGE_DIM: u32 = 2400;
 /// Maximum width or height (in pixels) for Retina-crisp Quick Look PDF/Office pages.
 pub const MAX_QUICKLOOK_PDF_DIM: u32 = 2200;
 /// Maximum prefix bytes read for side-pane binary hex dump previews (8 KiB = 512 rows).

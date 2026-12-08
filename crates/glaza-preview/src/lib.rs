@@ -179,9 +179,28 @@ mod tests {
         .unwrap()
         {
             PreviewData::Image { tex_width, .. } => {
-                assert_eq!(tex_width, crate::MAX_QUICKLOOK_IMAGE_DIM as usize);
+                // 1800x900 fits inside MAX_QUICKLOOK_IMAGE_DIM (2400), preserving native Retina pixels.
+                assert_eq!(tex_width, 1800);
             }
             other => panic!("expected quicklook image preview, got {other:?}"),
+        }
+        let huge_img_path = dir.join("huge.png");
+        let huge_img = image::RgbaImage::from_pixel(2800, 1400, image::Rgba([0, 255, 0, 255]));
+        huge_img.save(&huge_img_path).unwrap();
+        match crate::read_preview_with_limits(
+            huge_img_path.to_str().unwrap(),
+            false,
+            1,
+            Some(Arc::clone(&seq)),
+            generous,
+        )
+        .await
+        .unwrap()
+        {
+            PreviewData::Image { tex_width, .. } => {
+                assert_eq!(tex_width, crate::MAX_QUICKLOOK_IMAGE_DIM as usize);
+            }
+            other => panic!("expected downscaled quicklook image preview, got {other:?}"),
         }
 
         // Extended image metadata and HEIC/disk image MIME recognition.

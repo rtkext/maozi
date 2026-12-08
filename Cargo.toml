@@ -7,6 +7,7 @@ members = [
     "crates/glaza-keymap",
     "crates/glaza-preview",
     "crates/glaza-theme",
+    "crates/glaza-quicklook",
 ]
 resolver = "3"
 
@@ -19,6 +20,7 @@ edition = "2024"
 glaza-keymap = { path = "crates/glaza-keymap" }
 glaza-platform = { path = "crates/glaza-platform" }
 glaza-preview = { path = "crates/glaza-preview" }
+glaza-quicklook = { path = "crates/glaza-quicklook", default-features = false }
 glaza-theme = { path = "crates/glaza-theme" }
 glaza-yazi = { path = "crates/glaza-yazi" }
 glaza-yazi-config = { path = "crates/glaza-yazi-config" }
