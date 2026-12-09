@@ -175,7 +175,7 @@ pub(crate) fn resolve_tool_in_dirs(
     None
 }
 
-/// Resolves an external CLI binary path (`overrides` -> `GLAZA_TOOL_*` -> `PATH` -> OS locations).
+/// Resolves an external CLI binary path (`GLAZA_TOOL_*` -> `[tools]` overrides -> `PATH` -> OS locations).
 pub fn find_tool(name: &str) -> Option<PathBuf> {
     find_tool_with_overrides(name, None)
 }

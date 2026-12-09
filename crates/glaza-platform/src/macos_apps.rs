@@ -179,7 +179,7 @@ pub(crate) fn linux_default_app_for_path(path: &Path) -> Option<String> {
 
 #[cfg(windows)]
 pub(crate) fn windows_assoc_query_string(ext_or_progid: &Path, assoc_str: u32) -> Option<String> {
-    use std::{ffi::c_void, os::windows::ffi::OsStrExt, ptr};
+    use std::{os::windows::ffi::OsStrExt, ptr};
 
     const ASSOCF_NONE: u32 = 0;
 
@@ -212,8 +212,7 @@ pub(crate) fn windows_assoc_query_string(ext_or_progid: &Path, assoc_str: u32) -
             &mut len,
         )
     };
-    let _ = std::ptr::null::<c_void>();
-    if hr < 0 && len == 0 || len == 0 {
+    if len == 0 {
         return None;
     }
     let mut buf = vec![0u16; len as usize];

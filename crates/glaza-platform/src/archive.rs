@@ -48,9 +48,12 @@ pub fn extract_archive(archive: &Path) -> Result<PathBuf> {
 
     match format {
         "zip" => {
-            if let Err(_pure_err) = crate::zip_reader::extract_zip_to_dir(archive, tmp.path()) {
-                let unzip = crate::tools::find_tool("unzip")
-                    .context("Failed built-in ZIP extraction and unzip binary not found on PATH")?;
+            if let Err(pure_err) = crate::zip_reader::extract_zip_to_dir(archive, tmp.path()) {
+                let unzip = crate::tools::find_tool("unzip").with_context(|| {
+                    format!(
+                        "Failed built-in ZIP extraction ({pure_err:#}) and unzip binary not found on PATH"
+                    )
+                })?;
                 let status = std::process::Command::new(unzip)
                     .arg("-q")
                     .arg("-o")
@@ -59,7 +62,11 @@ pub fn extract_archive(archive: &Path) -> Result<PathBuf> {
                     .arg(tmp.path())
                     .stdin(Stdio::null())
                     .status()
-                    .context("Failed to run unzip")?;
+                    .with_context(|| {
+                        format!(
+                            "Failed to run unzip after built-in ZIP extraction error ({pure_err:#})"
+                        )
+                    })?;
                 ensure!(status.success(), "Archive extraction failed with status {status}");
             }
         }

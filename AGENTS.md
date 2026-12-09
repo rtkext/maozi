@@ -20,26 +20,26 @@ Dependencies flow strictly downward (acyclic DAG). Lower crates must never depen
                   ▼              ▼            │      ▼
             ┌─────────────────────────┐       │  ┌───────────┐
             │   glaza-yazi-config     │       │  │glaza-yazi │
-            └─────────────────────────┘       │  └─────┬─────┘
-                                              ▼        ▼
-                                        ┌────────────────────┐
-                                        │   glaza-platform   │
-                                        └────────────────────┘
+            └────────────┬────────────┘       │  └─────┬─────┘
+                         │                    ▼        ▼
+                         └──────────────►┌────────────────────┐
+                                         │   glaza-platform   │
+                                         └────────────────────┘
 ```
 
 ### Workspace Crates
 
-1. **`crates/glaza-platform`** — *OS, external binaries, archives, and FFI*
-   - Owns all `unsafe extern "C"` macOS FFI (`CoreFoundation` / `CoreServices`), `#[cfg(target_os = ...)]` branches, external CLI launchers (`open`, `xdg-open`, `osascript`, `qlmanage -p`, `zoxide`, `file`), archive format detection/listing/extraction (`zip`, `tar`, `7z`), and Unix file identity (`dev`/`ino`, `~/.Trash`).
+1. **`crates/glaza-platform`** — *OS, external binaries, archives, trash, and FFI*
+   - Owns all platform-specific FFI (`CoreFoundation` / `CoreServices` on macOS, Win32 APIs on Windows), `#[cfg(target_os = ...)]` branches, tool discovery/overrides (`tools.rs`), cross-platform env/path helpers (`env.rs`), app/desktop/terminal launchers (`launch.rs`, `macos_apps.rs`), pure-Rust ZIP & archive extraction (`zip_reader.rs`, `archive.rs`), OS Trash (`TrashBackend`, XDG/macOS/Windows trash matching & restore), and file metadata/identity (`fs_meta.rs`).
    - **Rule**: No UI types, no Yazi protocol knowledge. Any new OS-specific behavior or `unsafe` FFI belongs here behind a safe cross-platform function.
 
 2. **`crates/glaza-yazi-config`** — *Yazi configuration parser and Glaza TOML overlay*
-   - Parses `~/.config/yazi/` (`yazi.toml`, `keymap.toml`, `package.toml`, `plugins/*.yazi`, `init.lua`) and Glaza's additive TOML overlay (`~/.config/glaza/{config.toml, keymap.toml}`), renders runtime `yazi.toml`, resolves `[open]`/`[opener]` and `[plugin]` rules, parses Yazi `<C-...>` key tokens, and expands `%h`/`%s`/`%d`/`$@` placeholders.
-   - **Rule**: Pure `serde` + `toml` + directory inspection only; no process spawning, no UI dependencies.
+   - Parses `~/.config/yazi/` (`yazi.toml`, `keymap.toml`, `package.toml`, `plugins/*.yazi`, `init.lua`) and Glaza's additive TOML overlay (`~/.config/glaza/{config.toml, keymap.toml}` including `[tools]` overrides), renders runtime `yazi.toml`, resolves `[open]`/`[opener]` and `[plugin]` rules, parses Yazi `<C-...>` key tokens, and expands `%h`/`%s`/`%d`/`$@` placeholders (delegating home/config dir lookup to `glaza-platform`).
+   - **Rule**: `serde` + `toml` + directory inspection + `glaza-platform` path helpers only; no process spawning, no UI dependencies.
 
 3. **`crates/glaza-yazi`** — *Yazi backend adapter, plugin bridge, filesystem mutations, and Undo engine*
-   - Manages the hidden PTY `Session` (mounting enabled Yazi plugins, `init.lua`, `package.toml`, and `glaza-bridge.yazi`), `ya exec` `Client`, Lua snapshot query (`src/snapshot.lua`) + plugin preview/spot bridge (`src/bridge.lua`), `Snapshot`/`Action` DTOs, direct disk `create`/`rename`/conflict checks, and the `UndoStack` (inode-matched Trash restore, rename rollback, copy/move undo).
-   - **Rule**: Communicates with OS utilities (e.g. archive extraction, `file_identity`, `trash_directory`, `symlink_path`) exclusively through `glaza-platform` — never import `glaza-preview` or `egui` here.
+   - Manages the hidden PTY `Session` (mounting enabled Yazi plugins, `init.lua`, `package.toml`, and `glaza-bridge.yazi`), `ya exec` `Client`, Lua snapshot query (`src/snapshot.lua`) + plugin preview/spot bridge (`src/bridge.lua`), `Snapshot`/`Action` DTOs, direct disk `create`/`rename`/conflict checks, and the `UndoStack` (backend-aware OS Trash delete & restore via `glaza_platform::TrashBackend`, rename rollback, copy/move undo).
+   - **Rule**: Communicates with OS utilities (e.g. archive extraction, `file_identity`, `TrashBackend`, `symlink_path`) exclusively through `glaza-platform` — never import `glaza-preview` or `egui` here.
 
 4. **`crates/glaza-keymap`** — *Action catalog and chord keymap engine*
    - Defines `ActionId`, `ACTION_DEFS`, `KeymapStore` (`YaziPlus` vs `StrictYazi`), multi-key chord prefix matching, Yazi `keymap.toml` base + `~/.config/glaza/keymap.toml` overlay persistence, and Yazi `keymap.toml` export.

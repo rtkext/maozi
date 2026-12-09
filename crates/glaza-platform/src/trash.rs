@@ -4,7 +4,7 @@ use crate::fs_meta::file_identity;
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::{HashMap, HashSet},
-    env, fs,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -281,7 +281,6 @@ pub(crate) fn match_trashed_items_in(
         }
     }
 
-    let _ = env::consts::OS;
     matches
 }
 

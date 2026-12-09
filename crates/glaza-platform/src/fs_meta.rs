@@ -261,35 +261,76 @@ pub fn local_gmt_offset_secs(unix_secs: i64) -> i64 {
     tm_pair_offset_secs(local_ymd_hms, utc_ymd_hms)
 }
 
-/// Returns the current local timezone offset from GMT in seconds using Win32 `GetTimeZoneInformation`.
+/// Returns the local timezone offset from GMT in seconds at `unix_secs` via Win32 timezone APIs.
 #[cfg(windows)]
-pub fn local_gmt_offset_secs(_unix_secs: i64) -> i64 {
+pub fn local_gmt_offset_secs(unix_secs: i64) -> i64 {
+    use std::ffi::c_void;
+
+    const FILETIME_UNIX_EPOCH_SECS: i64 = 11_644_473_600;
+    const INTERVALS_PER_SEC: u64 = 10_000_000;
+
     #[repr(C)]
-    struct SystemTime {
-        _fields: [u16; 8],
+    #[derive(Copy, Clone, Default)]
+    struct FileTime {
+        low_date_time: u32,
+        high_date_time: u32,
     }
     #[repr(C)]
-    struct TimeZoneInformation {
-        bias: i32,
-        standard_name: [u16; 32],
-        standard_date: SystemTime,
-        standard_bias: i32,
-        daylight_name: [u16; 32],
-        daylight_date: SystemTime,
-        daylight_bias: i32,
+    #[derive(Copy, Clone, Default)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetTimeZoneInformation(lp_time_zone_information: *mut TimeZoneInformation) -> u32;
+        fn FileTimeToSystemTime(lp_file_time: *const FileTime, lp_system_time: *mut SystemTime) -> i32;
+        fn SystemTimeToTzSpecificLocalTime(
+            lp_time_zone_information: *const c_void,
+            lp_universal_time: *const SystemTime,
+            lp_local_time: *mut SystemTime,
+        ) -> i32;
     }
-    let mut tz: TimeZoneInformation = unsafe { std::mem::zeroed() };
-    let state = unsafe { GetTimeZoneInformation(&mut tz) };
-    let extra = if state == 2 {
-        tz.daylight_bias
-    } else {
-        tz.standard_bias
+
+    let Some(win_secs) = unix_secs
+        .checked_add(FILETIME_UNIX_EPOCH_SECS)
+        .and_then(|s| u64::try_from(s).ok())
+    else {
+        return 0;
     };
-    -i64::from(tz.bias + extra) * 60
+    let Some(ticks) = win_secs.checked_mul(INTERVALS_PER_SEC) else {
+        return 0;
+    };
+    let ft = FileTime {
+        low_date_time: ticks as u32,
+        high_date_time: (ticks >> 32) as u32,
+    };
+    let mut utc_st = SystemTime::default();
+    let mut local_st = SystemTime::default();
+    unsafe {
+        if FileTimeToSystemTime(&ft, &mut utc_st) == 0 {
+            return 0;
+        }
+        if SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc_st, &mut local_st) == 0 {
+            return 0;
+        }
+    }
+    let to_ymd_hms = |st: SystemTime| {
+        [
+            i32::from(st.year),
+            i32::from(st.month),
+            i32::from(st.day),
+            i32::from(st.hour),
+            i32::from(st.minute),
+            i32::from(st.second),
+        ]
+    };
+    tm_pair_offset_secs(to_ymd_hms(local_st), to_ymd_hms(utc_st))
 }
 
 #[cfg(not(any(unix, windows)))]

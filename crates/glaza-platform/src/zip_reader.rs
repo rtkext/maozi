@@ -1,4 +1,9 @@
 //! Minimal pure-Rust ZIP central-directory reader and extractor over `flate2`.
+//!
+//! Limitations (callers fall back to external `unzip` on error):
+//! - Supports Store (`0`) and Deflate (`8`) compression only.
+//! - Rejects individual entries larger than 128 MiB (`MAX_ENTRY_BYTES`).
+//! - Does not verify CRC-32 checksums or parse ZIP64 extra fields.
 
 use anyhow::{Context, Result, bail, ensure};
 use flate2::read::DeflateDecoder;

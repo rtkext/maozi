@@ -10,6 +10,16 @@ use std::{
     sync::{Arc, atomic::AtomicU64},
 };
 
+fn encrypted_pdf_preview(page_count: usize) -> PreviewData {
+    PreviewData::Empty {
+        message: if page_count > 0 {
+            format!("Encrypted PDF ({page_count} pages, password required)")
+        } else {
+            "Encrypted PDF (password required)".to_owned()
+        },
+    }
+}
+
 fn decode_png_fallback_preview(
     png: &[u8],
     page: usize,
@@ -20,13 +30,7 @@ fn decode_png_fallback_preview(
     if let Some(info) = &doc_info
         && info.encrypted
     {
-        return Some(PreviewData::Empty {
-            message: if info.page_count > 0 {
-                format!("Encrypted PDF ({} pages, password required)", info.page_count)
-            } else {
-                "Encrypted PDF (password required)".to_owned()
-            },
-        });
+        return Some(encrypted_pdf_preview(info.page_count));
     }
     let decoded = image::load_from_memory(png).ok()?;
     let rgba = decoded.to_rgba8();
@@ -97,7 +101,7 @@ pub fn read_pdf_preview(
     if let Some(info) = &doc_info
         && info.encrypted
     {
-        return decode_png_fallback_preview(&[], page, doc_info, total_bytes, None);
+        return Some(encrypted_pdf_preview(info.page_count));
     }
     let png = render_pdf_page_png_fallback(path, page, max_dim)?;
     if is_cancelled(seq, latest_seq) {
@@ -138,13 +142,7 @@ fn convert_render_output(
     source_pdf_bytes: Option<Arc<Vec<u8>>>,
 ) -> PreviewData {
     match output {
-        PdfRenderOutput::Encrypted { page_count } => PreviewData::Empty {
-            message: if page_count > 0 {
-                format!("Encrypted PDF ({page_count} pages, password required)")
-            } else {
-                "Encrypted PDF (password required)".to_owned()
-            },
-        },
+        PdfRenderOutput::Encrypted { page_count } => encrypted_pdf_preview(page_count),
         PdfRenderOutput::Rgba(bmp) => PreviewData::Pdf {
             page: bmp.page,
             page_count: bmp.page_count,
