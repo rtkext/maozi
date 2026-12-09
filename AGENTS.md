@@ -30,7 +30,7 @@ Dependencies flow strictly downward (acyclic DAG). Lower crates must never depen
 ### Workspace Crates
 
 1. **`crates/glaza-platform`** — *OS, external binaries, archives, trash, and FFI*
-   - Owns all platform-specific FFI (`CoreFoundation` / `CoreServices` on macOS, Win32 APIs on Windows), `#[cfg(target_os = ...)]` branches, tool discovery/overrides (`tools.rs`), cross-platform env/path helpers (`env.rs`), app/desktop/terminal launchers (`launch.rs`, `macos_apps.rs`), pure-Rust ZIP & archive extraction (`zip_reader.rs`, `archive.rs`), OS Trash (`TrashBackend`, XDG/macOS/Windows trash matching & restore), and file metadata/identity (`fs_meta.rs`).
+   - Owns all platform-specific FFI (`CoreFoundation` / `CoreServices` on macOS, Win32 APIs on Windows), `#[cfg(target_os = ...)]` branches, tool discovery/overrides (`tools.rs`), cross-platform env/path helpers (`env.rs`), app/desktop/terminal launchers (`launch.rs`, `apps.rs`), MIME extension/magic sniffing (`mime.rs`), pure-Rust ZIP & archive extraction (`zip_reader.rs`, `archive.rs`), OS Trash (`TrashBackend`, XDG/macOS/Windows trash matching & restore), and file metadata/identity (`fs_meta.rs`).
    - **Rule**: No UI types, no Yazi protocol knowledge. Any new OS-specific behavior or `unsafe` FFI belongs here behind a safe cross-platform function.
 
 2. **`crates/glaza-yazi-config`** — *Yazi configuration parser and Glaza TOML overlay*

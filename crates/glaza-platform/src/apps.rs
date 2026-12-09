@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 /// Parsed metadata from an XDG `.desktop` application entry.
-#[allow(dead_code)]
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesktopEntry {
     pub name: String,
@@ -12,7 +12,7 @@ pub(crate) struct DesktopEntry {
 }
 
 /// Parses `[Desktop Entry]` fields (`Name=`, `Exec=`, `MimeType=`, `NoDisplay=`, `Hidden=`).
-#[allow(dead_code)]
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 pub(crate) fn parse_desktop_entry(contents: &str) -> Option<DesktopEntry> {
     let mut in_entry = false;
     let mut name: Option<String> = None;
@@ -63,7 +63,7 @@ pub(crate) fn parse_desktop_entry(contents: &str) -> Option<DesktopEntry> {
 }
 
 /// Looks up the default `.desktop` id for `mime` in `mimeapps.list` contents.
-#[allow(dead_code)]
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 pub(crate) fn parse_mimeapps_default(contents: &str, mime: &str) -> Option<String> {
     let target = mime.to_ascii_lowercase();
     let mut in_default = false;
@@ -90,44 +90,6 @@ pub(crate) fn parse_mimeapps_default(contents: &str, mime: &str) -> Option<Strin
     None
 }
 
-#[allow(dead_code)]
-fn infer_mime_for_path(path: &Path) -> String {
-    if path.is_dir() {
-        return "inode/directory".to_owned();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    if let Some(xdg_mime) = crate::tools::find_tool("xdg-mime")
-        && let Ok(out) = std::process::Command::new(xdg_mime)
-            .args(["query", "filetype"])
-            .arg(path)
-            .output()
-        && out.status.success()
-    {
-        let queried = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
-        if !queried.is_empty() {
-            return queried;
-        }
-    }
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("pdf") => "application/pdf".to_owned(),
-        Some("png") => "image/png".to_owned(),
-        Some("jpg" | "jpeg") => "image/jpeg".to_owned(),
-        Some("svg") => "image/svg+xml".to_owned(),
-        Some("mp4" | "m4v") => "video/mp4".to_owned(),
-        Some("mkv") => "video/x-matroska".to_owned(),
-        Some("mp3") => "audio/mpeg".to_owned(),
-        Some("json") => "application/json".to_owned(),
-        Some("html" | "htm") => "text/html".to_owned(),
-        Some("md") => "text/markdown".to_owned(),
-        _ => "text/plain".to_owned(),
-    }
-}
-
 #[cfg(all(unix, not(target_os = "macos")))]
 fn xdg_application_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -146,7 +108,7 @@ fn xdg_application_dirs() -> Vec<PathBuf> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) fn linux_default_app_for_path(path: &Path) -> Option<String> {
-    let mime = infer_mime_for_path(path);
+    let mime = crate::mime::infer_mime_for_path(path);
     let mut desktop_id: Option<String> = None;
     if let Some(xdg_mime) = crate::tools::find_tool("xdg-mime")
         && let Ok(out) = std::process::Command::new(xdg_mime)
@@ -319,7 +281,7 @@ pub fn list_applications_for_path(path: &Path) -> Vec<(String, PathBuf)> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         use std::collections::BTreeMap;
-        let mime = infer_mime_for_path(path);
+        let mime = crate::mime::infer_mime_for_path(path);
         let mime_super = mime.split('/').next().map(|s| format!("{s}/*"));
         let mut apps = BTreeMap::new();
         for dir in xdg_application_dirs() {

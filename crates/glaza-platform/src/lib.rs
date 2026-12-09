@@ -1,14 +1,15 @@
 //! Platform-specific utilities for launching files, Quick Look, macOS app
 //! discovery, archive handling, filesystem metadata, and shell commands.
 
+pub mod apps;
 pub mod archive;
 pub mod document;
 pub mod env;
 pub mod fonts;
 pub mod fs_meta;
 pub mod launch;
-pub mod macos_apps;
 pub mod media;
+pub mod mime;
 pub mod office;
 pub mod quicklook;
 pub mod shell;
@@ -43,7 +44,8 @@ pub use launch::{
     KNOWN_TERMINAL_APPS, default_terminal_app, open_shell_in_terminal, open_with_application,
     open_with_default, reveal_in_finder,
 };
-pub use macos_apps::list_applications_for_path;
+pub use apps::list_applications_for_path;
+pub use mime::guess_mime_for_path;
 pub use media::{
     DecodedPlatformImage, VideoProbe, decode_image_with_platform, extract_video_first_frame_png,
     is_disk_image_path, is_image_metadata_path, is_svg_path, is_video_path,

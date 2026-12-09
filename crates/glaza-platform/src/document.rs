@@ -126,7 +126,6 @@ pub fn render_pdf_bytes_png_fallback(
     Some((png, info))
 }
 
-#[allow(dead_code)]
 fn parse_pts_pair(raw: &str) -> Option<(u16, u16)> {
     let clean = raw.split("pts").next().unwrap_or(raw).trim();
     let (w_str, h_str) = clean.split_once('x')?;
@@ -140,7 +139,6 @@ fn parse_pts_pair(raw: &str) -> Option<(u16, u16)> {
 }
 
 /// Parses `pdfinfo` stdout into structured [`PdfDocInfo`].
-#[allow(dead_code)]
 pub(crate) fn parse_pdfinfo_output(text: &str) -> PdfDocInfo {
     let mut info = PdfDocInfo::default();
     let mut default_size: Option<(u16, u16)> = None;

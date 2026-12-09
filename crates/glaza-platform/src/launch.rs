@@ -88,7 +88,7 @@ pub fn default_terminal_app() -> &'static str {
 }
 
 /// Encodes an absolute filesystem path as a `file://` URI for D-Bus FileManager1.
-#[allow(dead_code)]
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 pub(crate) fn file_url_for_path(path: &Path) -> String {
     let raw = path.to_string_lossy();
     let mut out = String::from("file://");
@@ -104,7 +104,7 @@ pub(crate) fn file_url_for_path(path: &Path) -> String {
 }
 
 /// Splits an XDG `.desktop` `Exec=` template and substitutes `%f`/`%F`/`%u`/`%U` with `target_path`.
-#[allow(dead_code)]
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 pub(crate) fn parse_desktop_exec_args(exec_line: &str, target_path: &str) -> Option<(String, Vec<String>)> {
     let mut tokens = Vec::new();
     let mut cur = String::new();
@@ -271,7 +271,7 @@ pub fn open_with_application(path_str: &str, app_path: &Path) -> Result<()> {
         use anyhow::Context;
         if app_path.extension().and_then(|e| e.to_str()) == Some("desktop")
             && let Ok(raw) = std::fs::read_to_string(app_path)
-            && let Some(entry) = crate::macos_apps::parse_desktop_entry(&raw)
+            && let Some(entry) = crate::apps::parse_desktop_entry(&raw)
             && let Some((bin, args)) = parse_desktop_exec_args(&entry.exec, path_str)
         {
             let resolved = crate::tools::find_tool(&bin).unwrap_or_else(|| PathBuf::from(&bin));
@@ -344,6 +344,7 @@ fn win_shell_execute_open(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TerminalLaunchMode {
     AppleScript {
@@ -372,7 +373,7 @@ fn canonical_terminal_name(raw: &str) -> String {
     stem.to_ascii_lowercase()
 }
 
-#[allow(dead_code)]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn build_terminal_launch_mode(
     cmd: &str,
     cwd: &Path,

@@ -166,6 +166,7 @@ pub fn format_system_time_meta(st: SystemTime) -> String {
     format!("{d:02}.{mo:02}.{yr:04}, {hours:02}:{m:02}")
 }
 
+#[cfg(any(all(unix, not(target_os = "macos")), windows, test))]
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = y - i64::from(m <= 2);
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -175,7 +176,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-#[allow(dead_code)]
+#[cfg(any(all(unix, not(target_os = "macos")), windows, test))]
 fn tm_pair_offset_secs(local_ymd_hms: [i32; 6], utc_ymd_hms: [i32; 6]) -> i64 {
     let local_days = days_from_civil(
         i64::from(local_ymd_hms[0]),
@@ -406,7 +407,7 @@ pub fn default_app_for_path(path: &Path) -> Option<String> {
 /// Returns the default application display name for `path` on Linux (`xdg-mime` / `.desktop`).
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn default_app_for_path(path: &Path) -> Option<String> {
-    crate::macos_apps::linux_default_app_for_path(path)
+    crate::apps::linux_default_app_for_path(path)
 }
 
 /// Returns the default application display name for `path` on Windows (`AssocQueryStringW`).
@@ -417,7 +418,7 @@ pub fn default_app_for_path(path: &Path) -> Option<String> {
     }
     let ext = path.extension().and_then(|e| e.to_str())?;
     let dot_ext = PathBuf::from(format!(".{ext}"));
-    crate::macos_apps::windows_assoc_query_string(&dot_ext, 4)
+    crate::apps::windows_assoc_query_string(&dot_ext, 4)
 }
 
 /// Returns `None` on other targets.

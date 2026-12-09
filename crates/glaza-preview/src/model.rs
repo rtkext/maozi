@@ -213,75 +213,7 @@ impl PreviewData {
 
 /// Best-effort fast MIME guess from extension/directory status for plugin rule matching.
 pub fn guess_mime_for_path(path: &std::path::Path, is_dir: bool) -> Option<&'static str> {
-    if is_dir {
-        return Some("inode/directory");
-    }
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    let mime = match ext.as_str() {
-        "txt" | "log" | "cfg" | "conf" | "ini" => "text/plain",
-        "md" | "markdown" => "text/markdown",
-        "csv" => "text/csv",
-        "tsv" => "text/tab-separated-values",
-        "html" | "htm" => "text/html",
-        "css" => "text/css",
-        "rs" => "text/x-rust",
-        "py" => "text/x-python",
-        "js" | "mjs" | "cjs" => "text/javascript",
-        "ts" | "tsx" => "text/typescript",
-        "toml" => "application/toml",
-        "yaml" | "yml" => "application/yaml",
-        "json" | "jsonc" => "application/json",
-        "xml" => "application/xml",
-        "pdf" => "application/pdf",
-        "doc" => "application/msword",
-        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "rtf" => "application/rtf",
-        "odt" => "application/vnd.oasis.opendocument.text",
-        "xls" => "application/vnd.ms-excel",
-        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
-        "ppt" => "application/vnd.ms-powerpoint",
-        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "odp" => "application/vnd.oasis.opendocument.presentation",
-        "pages" => "application/vnd.apple.pages",
-        "numbers" => "application/vnd.apple.numbers",
-        "key" => "application/vnd.apple.keynote",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "heic" | "heif" | "hif" => "image/heic",
-        "avif" => "image/avif",
-        "tif" | "tiff" => "image/tiff",
-        "dng" => "image/x-adobe-dng",
-        "cr2" | "nef" | "arw" | "raf" | "rw2" | "orf" | "pef" | "srw" => "image/x-raw",
-        "svg" | "svgz" => "image/svg+xml",
-        "dmg" => "application/x-apple-diskimage",
-        "iso" => "application/x-iso9660-image",
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "flac" => "audio/flac",
-        "ogg" | "opus" => "audio/ogg",
-        "m4a" | "aac" => "audio/mp4",
-        "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
-        "mkv" => "video/x-matroska",
-        "webm" => "video/webm",
-        "avi" => "video/x-msvideo",
-        "flv" => "video/x-flv",
-        "wmv" => "video/x-ms-wmv",
-        "mts" | "m2ts" => "video/mp2t",
-        "3gp" => "video/3gpp",
-        "ogv" => "video/ogg",
-        "mpg" | "mpeg" => "video/mpeg",
-        "zip" => "application/zip",
-        "tar" => "application/x-tar",
-        "gz" | "tgz" => "application/gzip",
-        "7z" => "application/x-7z-compressed",
-        "parquet" => "application/vnd.apache.parquet",
-        _ => return None,
-    };
-    Some(mime)
+    glaza_platform::guess_mime_for_path(path, is_dir)
 }
 
 /// Summary metadata for a file or folder.
