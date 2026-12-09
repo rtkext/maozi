@@ -31,8 +31,9 @@ pub use fonts::{
     is_valid_sfnt_font_bytes, read_validated_font_bytes, resolve_and_validate_font,
 };
 pub use env::{
-    build_shell_command, default_root_dir, expand_home_path, glaza_config_dir, shell_quote,
-    user_config_base_dir, user_home_dir, yazi_config_dir, yazi_socket_temp_root,
+    build_shell_command, default_root_dir, expand_home_path, expand_home_path_with_base,
+    glaza_config_dir, shell_quote, user_config_base_dir, user_home_dir, yazi_config_dir,
+    yazi_socket_temp_root,
 };
 pub use fs_meta::{
     default_app_for_path, file_identity, format_system_time_meta, format_unix_perms,
@@ -58,8 +59,8 @@ pub use shell::{describe_file_with_tool, query_zoxide, run_shell_command};
 pub use tools::{find_tool, find_tool_with_overrides, set_tool_overrides};
 pub use trash::{
     TrashBeforeSnapshot, TrashedMatch, map_dir_identities, match_trashed_items,
-    restore_trashed_item, snapshot_dir_entries as snapshot_trash_dir_entries,
-    snapshot_trash_before, trash_files_dir, trash_info_dir,
+    restore_trashed_batch, restore_trashed_item, snapshot_dir_entries, snapshot_trash_before,
+    trash_files_dir, trash_info_dir,
 };
 pub use video_player::{
     PlatformVideoPlayer, VideoFrame, VideoStreamMeta, probe_video_stream, scaled_even_dimensions,

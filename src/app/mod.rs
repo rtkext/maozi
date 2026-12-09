@@ -25,7 +25,7 @@ use glaza_yazi::{Action, Client, Session};
 use glaza_yazi_config::{GlazaConfig, YaziConfig};
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         mpsc::{self, Receiver, Sender},
@@ -352,21 +352,15 @@ impl GlazaApp {
 
     pub(crate) fn expand_home_path(&self, raw: &str) -> String {
         let trimmed = raw.trim();
-        if trimmed == "~" {
-            self.home_dir
-                .clone()
-                .unwrap_or_else(glaza_platform::default_root_dir)
-        } else if let Some(rest) = trimmed
-            .strip_prefix("~/")
-            .or_else(|| trimmed.strip_prefix("~\\"))
-        {
-            match &self.home_dir {
-                Some(h) => PathBuf::from(h).join(rest).to_string_lossy().into_owned(),
-                None => trimmed.to_owned(),
-            }
-        } else {
-            trimmed.to_owned()
+        if trimmed == "~" && self.home_dir.is_none() {
+            return glaza_platform::default_root_dir();
         }
+        glaza_platform::expand_home_path_with_base(
+            trimmed,
+            self.home_dir.as_deref().map(Path::new),
+        )
+        .to_string_lossy()
+        .into_owned()
     }
 
     pub(crate) fn quit_app(&mut self, write_cwd_file: bool, ctx: &egui::Context) {

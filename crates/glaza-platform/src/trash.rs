@@ -284,8 +284,7 @@ pub(crate) fn match_trashed_items_in(
     matches
 }
 
-/// Restores a previously trashed item to its original path and removes any XDG `.trashinfo` sidecar.
-pub fn restore_trashed_item(item: &TrashedMatch) -> Result<()> {
+fn ensure_restorable(item: &TrashedMatch) -> Result<()> {
     ensure!(
         item.trashed_path.symlink_metadata().is_ok(),
         "Trashed item no longer exists: {}",
@@ -296,6 +295,10 @@ pub fn restore_trashed_item(item: &TrashedMatch) -> Result<()> {
         "Cannot restore, path already exists: {}",
         item.original_path.display()
     );
+    Ok(())
+}
+
+fn move_trashed_to_original(item: &TrashedMatch) -> Result<()> {
     if let Some(parent) = item.original_path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -310,6 +313,23 @@ pub fn restore_trashed_item(item: &TrashedMatch) -> Result<()> {
         let _ = fs::remove_file(info_path);
     }
     Ok(())
+}
+
+/// Restores a previously trashed item to its original path and removes any XDG `.trashinfo` sidecar.
+pub fn restore_trashed_item(item: &TrashedMatch) -> Result<()> {
+    ensure_restorable(item)?;
+    move_trashed_to_original(item)
+}
+
+/// Validates every item first and restores all matched items, returning the first restored original path.
+pub fn restore_trashed_batch(items: &[TrashedMatch]) -> Result<Option<PathBuf>> {
+    for item in items {
+        ensure_restorable(item)?;
+    }
+    for item in items {
+        move_trashed_to_original(item)?;
+    }
+    Ok(items.first().map(|item| item.original_path.clone()))
 }
 
 #[cfg(test)]

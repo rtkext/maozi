@@ -1,12 +1,12 @@
 use crate::{
     fs_ops::{create_entry_on_disk, rename_entry_on_disk},
     protocol::{Action, PluginBridgeOutput, PluginNotice, Snapshot},
-    undo::{UndoEntry, UndoStack, snapshot_dir_entries},
+    undo::{UndoEntry, UndoStack},
 };
 use anyhow::{Context, Result, bail, ensure};
 use glaza_platform::{
     TrashBeforeSnapshot, archive::extract_archive, fs_meta::file_identity, map_dir_identities,
-    match_trashed_items, restore_trashed_item, snapshot_trash_before,
+    match_trashed_items, restore_trashed_batch, snapshot_dir_entries, snapshot_trash_before,
 };
 use glaza_yazi_config::{SUPPORTED_SORT_KEYS, split_command_args};
 use std::{
@@ -726,25 +726,7 @@ impl Client {
         let result: Result<(PathBuf, Option<PathBuf>, String)> = async {
             match entry.clone() {
                 UndoEntry::RestoreFromTrash { items, cwd, label } => {
-                    for item in &items {
-                        ensure!(
-                            item.trashed_path.symlink_metadata().is_ok(),
-                            "Trashed item no longer exists: {}",
-                            item.trashed_path.display()
-                        );
-                        ensure!(
-                            item.original_path.symlink_metadata().is_err(),
-                            "Cannot restore, path already exists: {}",
-                            item.original_path.display()
-                        );
-                    }
-                    let mut first_restored = None;
-                    for item in items {
-                        restore_trashed_item(&item)?;
-                        if first_restored.is_none() {
-                            first_restored = Some(item.original_path);
-                        }
-                    }
+                    let first_restored = restore_trashed_batch(&items)?;
                     Ok((cwd, first_restored, label))
                 }
                 UndoEntry::RenameBack { from, to, cwd, label } => {

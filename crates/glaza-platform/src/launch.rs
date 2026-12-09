@@ -1,7 +1,27 @@
 //! Cross-platform OS file launching, file-manager reveal, `.desktop` Exec handling, and external terminals.
 
 use anyhow::{Result, ensure};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(not(target_os = "macos"), test))]
+use std::path::PathBuf;
+
+macro_rules! define_terminal_specs {
+    (
+        $spec_const:ident,
+        $spec_cfg:meta,
+        $known_doc:literal,
+        $known_cfg:meta,
+        prefix [$($prefix:literal),*],
+        entries [$(($label:literal, $bin:literal, $auto:expr)),* $(,)?]
+    ) => {
+        #[$spec_cfg]
+        const $spec_const: &[(&str, &str, bool)] = &[$(($label, $bin, $auto)),*];
+
+        #[doc = $known_doc]
+        #[$known_cfg]
+        pub const KNOWN_TERMINAL_APPS: &[&str] = &[$($prefix,)* $($label),*];
+    };
+}
 
 /// Common terminal emulators shown as quick presets in Settings for the active OS.
 #[cfg(target_os = "macos")]
@@ -15,32 +35,41 @@ pub const KNOWN_TERMINAL_APPS: &[&str] = &[
     "Warp",
 ];
 
-/// Common terminal emulators shown as quick presets in Settings for Linux.
-#[cfg(all(unix, not(target_os = "macos")))]
-pub const KNOWN_TERMINAL_APPS: &[&str] = &[
-    "System Default",
-    "WezTerm",
-    "Alacritty",
-    "kitty",
-    "Ghostty",
-    "GNOME Terminal",
-    "Konsole",
-    "xfce4-terminal",
-    "foot",
-    "Tilix",
-    "xterm",
-];
+define_terminal_specs!(
+    LINUX_TERMINAL_SPECS,
+    cfg(any(all(unix, not(target_os = "macos")), test)),
+    "Common terminal emulators shown as quick presets in Settings for Linux.",
+    cfg(all(unix, not(target_os = "macos"))),
+    prefix ["System Default"],
+    entries [
+        ("WezTerm", "wezterm", true),
+        ("Alacritty", "alacritty", true),
+        ("kitty", "kitty", true),
+        ("Ghostty", "ghostty", true),
+        ("GNOME Terminal", "gnome-terminal", true),
+        ("Konsole", "konsole", true),
+        ("xfce4-terminal", "xfce4-terminal", true),
+        ("foot", "foot", true),
+        ("Tilix", "tilix", true),
+        ("xterm", "xterm", true),
+    ]
+);
 
-/// Common terminal emulators shown as quick presets in Settings for Windows.
-#[cfg(windows)]
-pub const KNOWN_TERMINAL_APPS: &[&str] = &[
-    "Windows Terminal",
-    "PowerShell 7",
-    "PowerShell",
-    "WezTerm",
-    "Alacritty",
-    "cmd.exe",
-];
+define_terminal_specs!(
+    WINDOWS_TERMINAL_SPECS,
+    cfg(any(windows, test)),
+    "Common terminal emulators shown as quick presets in Settings for Windows.",
+    cfg(windows),
+    prefix [],
+    entries [
+        ("Windows Terminal", "wt", true),
+        ("PowerShell 7", "pwsh", true),
+        ("PowerShell", "powershell", true),
+        ("WezTerm", "wezterm", false),
+        ("Alacritty", "alacritty", false),
+        ("cmd.exe", "cmd", true),
+    ]
+);
 
 /// Returns the default terminal preset label for the active OS.
 pub fn default_terminal_app() -> &'static str {
@@ -479,7 +508,7 @@ pub(crate) fn build_terminal_launch_mode(
     }
 }
 
-#[allow(dead_code)]
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
 pub(crate) fn build_linux_terminal_plan<F>(
     cmd: &str,
     cwd: &Path,
@@ -497,24 +526,17 @@ where
     let is_auto = matches!(canonical.as_str(), "system default" | "default" | "terminal");
 
     let candidates: Vec<&str> = if is_auto {
-        vec![
-            "wezterm",
-            "alacritty",
-            "kitty",
-            "ghostty",
-            "gnome-terminal",
-            "konsole",
-            "xfce4-terminal",
-            "foot",
-            "tilix",
-            "x-terminal-emulator",
-            "xterm",
-        ]
+        LINUX_TERMINAL_SPECS
+            .iter()
+            .filter(|(_, bin, auto)| *auto && *bin != "xterm")
+            .map(|(_, bin, _)| *bin)
+            .chain(["x-terminal-emulator", "xterm"])
+            .collect()
     } else {
-        match canonical.as_str() {
-            "gnome terminal" | "gnome-terminal" => vec!["gnome-terminal"],
-            _ => vec![raw_target],
-        }
+        let matched = LINUX_TERMINAL_SPECS.iter().find_map(|(label, bin, _)| {
+            (canonical == label.to_ascii_lowercase() || canonical == *bin).then_some(*bin)
+        });
+        vec![matched.unwrap_or(raw_target)]
     };
 
     let mut chosen_name = None;
@@ -593,7 +615,7 @@ where
     Some((bin, args))
 }
 
-#[allow(dead_code)]
+#[cfg(any(windows, test))]
 pub(crate) fn build_windows_terminal_plan<F>(
     cmd: &str,
     cwd: &Path,
@@ -611,21 +633,16 @@ where
     let is_auto = matches!(canonical.as_str(), "windows terminal" | "wt" | "terminal");
 
     let candidates: Vec<(&str, &str)> = if is_auto {
-        vec![
-            ("wt", "wt"),
-            ("pwsh", "pwsh"),
-            ("powershell", "powershell"),
-            ("cmd", "cmd"),
-        ]
+        WINDOWS_TERMINAL_SPECS
+            .iter()
+            .filter(|(_, _, auto)| *auto)
+            .map(|(_, bin, _)| (*bin, *bin))
+            .collect()
     } else {
-        match canonical.as_str() {
-            "powershell 7" | "pwsh" => vec![("pwsh", "pwsh")],
-            "powershell" => vec![("powershell", "powershell")],
-            "wezterm" => vec![("wezterm", "wezterm")],
-            "alacritty" => vec![("alacritty", "alacritty")],
-            "cmd" | "cmd.exe" => vec![("cmd", "cmd")],
-            _ => vec![(raw_target, canonical.as_str())],
-        }
+        let matched = WINDOWS_TERMINAL_SPECS.iter().find_map(|(label, bin, _)| {
+            (canonical == label.to_ascii_lowercase() || canonical == *bin).then_some((*bin, *bin))
+        });
+        vec![matched.unwrap_or((raw_target, canonical.as_str()))]
     };
 
     let mut resolved: Option<(PathBuf, String)> = None;

@@ -220,10 +220,6 @@ pub fn find_default_monospace_font_bytes() -> Option<Vec<u8>> {
     None
 }
 
-fn expand_tilde_path(raw: &str) -> PathBuf {
-    crate::env::expand_home_path(raw)
-}
-
 fn looks_like_explicit_font_path(spec: &str) -> bool {
     let p = Path::new(spec);
     p.is_absolute()
@@ -251,7 +247,7 @@ pub fn resolve_and_validate_font(spec: &str) -> Result<(PathBuf, Vec<u8>), Strin
     }
 
     if looks_like_explicit_font_path(trimmed) {
-        let path = expand_tilde_path(trimmed);
+        let path = crate::env::expand_home_path(trimmed);
         if !path.is_file() {
             return Err(format!("Font file not found: {}", path.display()));
         }

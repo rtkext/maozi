@@ -104,19 +104,25 @@ pub fn default_root_dir() -> String {
     }
 }
 
-/// Expands leading `~/` or `~\` against [`user_home_dir`].
-pub fn expand_home_path(raw: &str) -> PathBuf {
+/// Expands leading `~`, `~/`, or `~\` against a provided `home` directory override.
+pub fn expand_home_path_with_base(raw: &str, home: Option<&Path>) -> PathBuf {
     if raw == "~"
-        && let Some(home) = user_home_dir()
+        && let Some(home) = home
     {
-        return home;
+        return home.to_path_buf();
     }
     if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\"))
-        && let Some(home) = user_home_dir()
+        && let Some(home) = home
     {
         return home.join(rest);
     }
     PathBuf::from(raw)
+}
+
+/// Expands leading `~`, `~/`, or `~\` against [`user_home_dir`].
+pub fn expand_home_path(raw: &str) -> PathBuf {
+    let home = user_home_dir();
+    expand_home_path_with_base(raw, home.as_deref())
 }
 
 /// Quotes a command argument safely for the host platform shell.

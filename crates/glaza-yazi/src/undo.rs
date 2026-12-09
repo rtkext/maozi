@@ -1,8 +1,7 @@
 use glaza_platform::TrashedMatch;
 use std::{
-    collections::{HashSet, VecDeque},
-    fs,
-    path::{Path, PathBuf},
+    collections::VecDeque,
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -64,19 +63,9 @@ impl UndoStack {
     }
 }
 
-pub(crate) fn snapshot_dir_entries(dir: &Path) -> HashSet<PathBuf> {
-    fs::read_dir(dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok().map(|entry| entry.path()))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::snapshot_dir_entries;
-    use glaza_platform::{TrashBeforeSnapshot, file_identity, match_trashed_items};
+    use glaza_platform::{file_identity, snapshot_dir_entries};
     use std::fs;
 
     #[test]
@@ -88,13 +77,6 @@ mod tests {
         let id_before = file_identity(&orig).unwrap();
         fs::rename(&orig, &moved).unwrap();
         assert_eq!(file_identity(&moved).unwrap(), id_before);
-
-        // Verify snapshot helpers behave cleanly on temp dirs.
         assert!(snapshot_dir_entries(root.path()).contains(&moved));
-        let before = TrashBeforeSnapshot {
-            files: snapshot_dir_entries(root.path()),
-            ..Default::default()
-        };
-        let _ = match_trashed_items(&[(orig, Some(id_before))], &before);
     }
 }
