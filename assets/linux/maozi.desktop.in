@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Maozi
+GenericName=File Manager
+Comment=Native GPU-accelerated desktop GUI wrapper over Yazi
+Exec=@EXEC_PATH@ %F
+Icon=@ICON_NAME@
+Terminal=false
+Categories=System;FileManager;Utility;
+MimeType=inode/directory;
+StartupWMClass=Maozi
