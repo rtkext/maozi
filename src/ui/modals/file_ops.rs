@@ -1,7 +1,7 @@
 use super::ModalCtx;
 use crate::state::HistoryOp;
 use eframe::egui::{self, FontId, Key, RichText, ScrollArea, Ui};
-use glaza_yazi::Action;
+use maozi_yazi::Action;
 use std::path::Path;
 
 /// Renders the create file/folder modal.

@@ -1,6 +1,6 @@
 use eframe::egui::TextureHandle;
-use glaza_preview::{FileMetadata, PreviewData};
-use glaza_yazi::Entry;
+use maozi_preview::{FileMetadata, PreviewData};
+use maozi_yazi::Entry;
 use std::{
     collections::VecDeque,
     sync::{Arc, atomic::AtomicU64},

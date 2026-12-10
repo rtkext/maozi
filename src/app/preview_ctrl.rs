@@ -1,17 +1,17 @@
-use super::GlazaApp;
+use super::MaoziApp;
 use crate::state::{AppEvent, PreviewState};
 use eframe::egui;
-use glaza_preview::{
+use maozi_preview::{
     PreviewData, PreviewLimits, guess_mime_for_path, read_metadata, read_preview_with_limits,
 };
-use glaza_yazi::{Entry, PluginBridgeRequest};
+use maozi_yazi::{Entry, PluginBridgeRequest};
 use std::{
     path::Path,
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
-impl GlazaApp {
+impl MaoziApp {
     /// Schedule or immediately trigger loading the preview for the active pane's hovered entry.
     pub(crate) fn schedule_shared_preview(&mut self, delay_ms: u64, ctx: &egui::Context) {
         if !self.preview.show_preview {

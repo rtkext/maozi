@@ -1,8 +1,8 @@
 use super::{ModalCtx, draw_terminal_modal_chrome};
 use crate::ui::widgets::draw_pill;
 use eframe::egui::{self, CornerRadius, FontId, Frame, Key, Margin, RichText, ScrollArea, Stroke, Ui};
-use glaza_platform::{open_shell_in_terminal, open_with_application, open_with_default};
-use glaza_yazi_config::{OpenerRule, expand_yazi_command};
+use maozi_platform::{open_shell_in_terminal, open_with_application, open_with_default};
+use maozi_yazi_config::{OpenerRule, expand_yazi_command};
 use std::path::{Path, PathBuf};
 
 /// Renders the "Open With…" modal with default app, Yazi `[opener]` rules, macOS apps, and custom command.
@@ -58,7 +58,7 @@ pub(super) fn draw_open_with(
                     let selected = mc.app.workspace.affected_targets(mc.pane_id);
                     let expanded = expand_yazi_command(&rule.run, Some(path), &selected, &cwd);
                     if rule.block {
-                        let term = mc.app.glaza_config.ui.effective_terminal_app();
+                        let term = mc.app.maozi_config.ui.effective_terminal_app();
                         let _ = open_shell_in_terminal(&expanded, Path::new(&cwd), Some(term));
                     } else {
                         mc.app.spawn_shell_task(expanded, false, mc.ctx);
@@ -141,7 +141,7 @@ pub(super) fn draw_shell(
     let subtitle = "%h hovered · %s selected · %d cwd";
     let term_name = mc
         .app
-        .glaza_config
+        .maozi_config
         .ui
         .effective_terminal_app()
         .to_owned();

@@ -1,19 +1,19 @@
-use super::GlazaApp;
+use super::MaoziApp;
 use crate::state::{
     AppEvent, CustomRuleDraft, HistoryOp, ModalState, PreviewState, SearchMode, SettingsTab,
     SplitMode, SpotModalState, TaskStatus,
 };
 use eframe::egui;
-use glaza_keymap::{ActionId, map_yazi_run_to_action};
-use glaza_platform::{is_archive_path, open_shell_in_terminal, query_zoxide};
-use glaza_preview::{guess_mime_for_path, list_fzf_candidates, read_metadata};
-use glaza_yazi::{Action, Entry, PluginBridgeRequest};
-use glaza_yazi_config::{
+use maozi_keymap::{ActionId, map_yazi_run_to_action};
+use maozi_platform::{is_archive_path, open_shell_in_terminal, query_zoxide};
+use maozi_preview::{guess_mime_for_path, list_fzf_candidates, read_metadata};
+use maozi_yazi::{Action, Entry, PluginBridgeRequest};
+use maozi_yazi_config::{
     NativeTrashBackend, expand_yazi_command, parse_yazi_shell_run, split_command_args,
 };
 use std::{path::Path, sync::atomic::Ordering};
 
-impl GlazaApp {
+impl MaoziApp {
     /// Opens the Spot metadata modal for `entry`, asynchronously invoking any matching Yazi spotter plugin.
     pub(crate) fn open_spot_modal(&mut self, entry: &Entry, ctx: &egui::Context) {
         let meta = read_metadata(&entry.path, entry.perm.as_deref()).ok();
@@ -65,7 +65,7 @@ impl GlazaApp {
 
     /// Resolves the deletion action for `ActionId::Trash` (`native-trash.yazi` when enabled, or Yazi `remove`).
     pub(crate) fn resolve_trash_action(&self) -> Action {
-        let mode = self.glaza_config.plugins.native_trash;
+        let mode = self.maozi_config.plugins.native_trash;
         if !mode.is_off()
             && self.yazi_config.is_plugin_enabled("native-trash")
             && self.yazi_config.installed_plugin("native-trash").is_some()
@@ -88,16 +88,16 @@ impl GlazaApp {
     ) {
         if !self.yazi_config.is_plugin_enabled(name) {
             self.show_toast(
-                format!("Plugin '{name}' is disabled in Glaza settings"),
+                format!("Plugin '{name}' is disabled in Maozi settings"),
                 true,
             );
             return;
         }
         if name == "native-trash"
             && args.is_empty()
-            && self.glaza_config.plugins.native_trash == NativeTrashBackend::Finder
+            && self.maozi_config.plugins.native_trash == NativeTrashBackend::Finder
         {
-            args = self.glaza_config.plugins.native_trash.plugin_args();
+            args = self.maozi_config.plugins.native_trash.plugin_args();
         }
         let pane_id = self.workspace.active_pane;
         self.dispatch_pane(
@@ -111,7 +111,7 @@ impl GlazaApp {
         );
     }
 
-    /// Invoke a custom Lua command registered via `_G.glaza.register_command`.
+    /// Invoke a custom Lua command registered via `_G.maozi.register_command`.
     pub(crate) fn run_lua_command(
         &mut self,
         name: &str,
@@ -148,10 +148,10 @@ impl GlazaApp {
             };
             let rest: Vec<&str> = tokens.iter().skip(1).map(String::as_str).collect();
             match head {
-                "glaza:system_quick_look" => {
+                "maozi:system_quick_look" => {
                     self.trigger_system_quick_look();
                 }
-                "glaza:lua" => {
+                "maozi:lua" => {
                     if let Some(cmd_name) = rest.first() {
                         let args = rest.iter().skip(1).map(|s| (*s).to_owned()).collect();
                         self.run_lua_command(cmd_name, args, ctx);
@@ -221,7 +221,7 @@ impl GlazaApp {
                             .snapshot
                             .as_ref()
                             .map(|s| s.cwd.clone())
-                            .unwrap_or_else(glaza_platform::default_root_dir);
+                            .unwrap_or_else(maozi_platform::default_root_dir);
                         let hovered = self.workspace.panes[pane_id]
                             .hovered_entry()
                             .map(|e| e.path.clone());
@@ -233,7 +233,7 @@ impl GlazaApp {
                                 .iter()
                                 .any(|tool| expanded.contains(tool));
                         if needs_tty {
-                            let term = self.glaza_config.ui.effective_terminal_app().to_owned();
+                            let term = self.maozi_config.ui.effective_terminal_app().to_owned();
                             if let Err(e) =
                                 open_shell_in_terminal(&expanded, Path::new(&cwd), Some(&term))
                             {
@@ -261,7 +261,7 @@ impl GlazaApp {
         }
     }
 
-    /// Execute a built-in Glaza `ActionId` on the active pane or global UI state.
+    /// Execute a built-in Maozi `ActionId` on the active pane or global UI state.
     pub(crate) fn execute_action(&mut self, action_id: ActionId, ctx: &egui::Context) {
         let pane_id = self.workspace.active_pane;
         match action_id {
@@ -441,7 +441,7 @@ impl GlazaApp {
                 }
             }
             ActionId::GoConfig => {
-                if let Some(dir) = glaza_platform::user_config_base_dir()
+                if let Some(dir) = maozi_platform::user_config_base_dir()
                     && dir.is_dir()
                 {
                     let target = dir.to_string_lossy().into_owned();
@@ -457,7 +457,7 @@ impl GlazaApp {
             ActionId::GoRoot => {
                 self.browse_pane(
                     pane_id,
-                    Some(glaza_platform::default_root_dir()),
+                    Some(maozi_platform::default_root_dir()),
                     HistoryOp::Push,
                     ctx,
                 );
@@ -547,7 +547,7 @@ impl GlazaApp {
                     if let Some(snap) = pane.snapshot.as_mut()
                         && !targets.is_empty()
                     {
-                        std::sync::Arc::make_mut(snap).yanked = glaza_yazi::YankedState {
+                        std::sync::Arc::make_mut(snap).yanked = maozi_yazi::YankedState {
                             is_cut: cut,
                             paths: targets.clone(),
                         };
@@ -575,7 +575,7 @@ impl GlazaApp {
                 let pane = &mut self.workspace.panes[pane_id];
                 pane.yank_seq += 1;
                 if let Some(snap) = pane.snapshot.as_mut() {
-                    std::sync::Arc::make_mut(snap).yanked = glaza_yazi::YankedState::default();
+                    std::sync::Arc::make_mut(snap).yanked = maozi_yazi::YankedState::default();
                 }
                 self.dispatch_pane(pane_id, Action::Unyank, HistoryOp::None, ctx);
                 self.show_toast("Cleared yank", false);

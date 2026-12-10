@@ -17,12 +17,12 @@ use crate::{
     },
 };
 use eframe::egui::{self, Ui};
-use glaza_keymap::KeymapStore;
-use glaza_platform::{DiscoveredFont, QuickLookHandle, discover_system_fonts, home_directory};
-use glaza_quicklook::{QuickLookPalette, QuickLookSession};
-use glaza_theme::ThemeManager;
-use glaza_yazi::{Action, Client, Session};
-use glaza_yazi_config::{GlazaConfig, YaziConfig};
+use maozi_keymap::KeymapStore;
+use maozi_platform::{DiscoveredFont, QuickLookHandle, discover_system_fonts, home_directory};
+use maozi_quicklook::{QuickLookPalette, QuickLookSession};
+use maozi_theme::ThemeManager;
+use maozi_yazi::{Action, Client, Session};
+use maozi_yazi_config::{MaoziConfig, YaziConfig};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -33,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) struct GlazaApp {
+pub(crate) struct MaoziApp {
     pub(crate) runtime: Arc<tokio::runtime::Runtime>,
     pub(crate) op_lock: Arc<tokio::sync::Mutex<()>>,
     pub(crate) tx: Sender<AppEvent>,
@@ -44,7 +44,7 @@ pub(crate) struct GlazaApp {
     pub(crate) home_dir: Option<String>,
     pub(crate) cwd_file: Option<PathBuf>,
     pub(crate) yazi_base_config: YaziConfig,
-    pub(crate) glaza_config: GlazaConfig,
+    pub(crate) maozi_config: MaoziConfig,
     pub(crate) yazi_config: YaziConfig,
 
     pub(crate) workspace: WorkspaceState,
@@ -68,7 +68,7 @@ pub(crate) struct GlazaApp {
     pub(crate) system_fonts: Option<Vec<DiscoveredFont>>,
 }
 
-impl Drop for GlazaApp {
+impl Drop for MaoziApp {
     fn drop(&mut self) {
         if let Ok(mut guard) = self.system_quicklook.lock() {
             guard.take();
@@ -77,7 +77,7 @@ impl Drop for GlazaApp {
     }
 }
 
-impl GlazaApp {
+impl MaoziApp {
     pub(crate) fn new(
         cc: &eframe::CreationContext<'_>,
         runtime: Arc<tokio::runtime::Runtime>,
@@ -85,13 +85,13 @@ impl GlazaApp {
         cwd_file: Option<PathBuf>,
     ) -> Self {
         let yazi_base_config = YaziConfig::load_from_env();
-        let glaza_config = GlazaConfig::load_from_env();
+        let maozi_config = MaoziConfig::load_from_env();
         let app = Self::from_loaded(
             &cc.egui_ctx,
             runtime.clone(),
             cwd_file,
             yazi_base_config,
-            glaza_config,
+            maozi_config,
         );
         let ctx_clone = cc.egui_ctx.clone();
         let tx_start = app.tx.clone();
@@ -113,28 +113,28 @@ impl GlazaApp {
         runtime: Arc<tokio::runtime::Runtime>,
         cwd_file: Option<PathBuf>,
         yazi_base_config: YaziConfig,
-        glaza_config: GlazaConfig,
+        maozi_config: MaoziConfig,
     ) -> Self {
-        let yazi_config = yazi_base_config.merged_with_glaza(&glaza_config);
-        glaza_platform::set_tool_overrides(&glaza_config.tools);
+        let yazi_config = yazi_base_config.merged_with_maozi(&maozi_config);
+        maozi_platform::set_tool_overrides(&maozi_config.tools);
 
-        let theme_mgr = ThemeManager::load_with_config(&glaza_config);
+        let theme_mgr = ThemeManager::load_with_config(&maozi_config);
         apply_to_egui(&theme_mgr.theme, ctx, true);
         let ui_theme = UiTheme::from(&theme_mgr.theme);
         let ql_palette = QuickLookPalette::from(&theme_mgr.theme);
 
         let (stage_ratio, parent_ratio) = compute_workspace_ratios(yazi_config.mgr.ratio);
-        let font_draft = glaza_config.ui.font_family.clone().unwrap_or_default();
+        let font_draft = maozi_config.ui.font_family.clone().unwrap_or_default();
 
         let (tx, rx) = mpsc::channel();
         let home_dir = home_directory();
 
-        let keymap = KeymapStore::load(&yazi_base_config, &glaza_config);
+        let keymap = KeymapStore::load(&yazi_base_config, &maozi_config);
         let mut preview = PreviewController::default();
-        if let Some(show) = glaza_config.ui.show_preview {
+        if let Some(show) = maozi_config.ui.show_preview {
             preview.show_preview = show;
         }
-        if let Some(show_meta) = glaza_config.ui.show_metadata {
+        if let Some(show_meta) = maozi_config.ui.show_metadata {
             preview.show_metadata = show_meta;
         }
 
@@ -149,7 +149,7 @@ impl GlazaApp {
             home_dir,
             cwd_file,
             yazi_base_config,
-            glaza_config,
+            maozi_config,
             yazi_config,
             workspace: WorkspaceState::new(stage_ratio, parent_ratio),
             nav_input: NavInputState::default(),
@@ -182,7 +182,7 @@ impl GlazaApp {
     ) -> Result<(), String> {
         let trimmed = spec.trim();
         if trimmed.is_empty() {
-            self.glaza_config.ui.font_family = None;
+            self.maozi_config.ui.font_family = None;
             self.font_draft.clear();
             self.font_error = None;
             self.apply_ui_config(ctx, true);
@@ -191,7 +191,7 @@ impl GlazaApp {
         try_apply_font(ctx, Some(trimmed)).inspect_err(|err| {
             self.font_error = Some(err.clone());
         })?;
-        self.glaza_config.ui.font_family = Some(trimmed.to_owned());
+        self.maozi_config.ui.font_family = Some(trimmed.to_owned());
         self.font_draft = trimmed.to_owned();
         self.font_error = None;
         self.apply_ui_config(ctx, false);
@@ -208,15 +208,15 @@ impl GlazaApp {
     }
 
     pub(crate) fn set_theme(&mut self, id: &str, ctx: &egui::Context) {
-        self.theme_mgr.set_theme(id, &mut self.glaza_config);
+        self.theme_mgr.set_theme(id, &mut self.maozi_config);
         apply_to_egui(&self.theme_mgr.theme, ctx, false);
         self.ui_theme = UiTheme::from(&self.theme_mgr.theme);
         self.ql_palette = QuickLookPalette::from(&self.theme_mgr.theme);
     }
 
     pub(crate) fn reload_theme(&mut self, ctx: &egui::Context) {
-        self.theme_mgr.reload(&self.glaza_config);
-        self.font_draft = self.glaza_config.ui.font_family.clone().unwrap_or_default();
+        self.theme_mgr.reload(&self.maozi_config);
+        self.font_draft = self.maozi_config.ui.font_family.clone().unwrap_or_default();
         self.font_error = None;
         apply_to_egui(&self.theme_mgr.theme, ctx, true);
         self.ui_theme = UiTheme::from(&self.theme_mgr.theme);
@@ -224,16 +224,16 @@ impl GlazaApp {
     }
 
     pub(crate) fn apply_ui_config(&mut self, ctx: &egui::Context, reload_font: bool) {
-        self.glaza_config.save_config_toml();
-        self.theme_mgr.reload(&self.glaza_config);
+        self.maozi_config.save_config_toml();
+        self.theme_mgr.reload(&self.maozi_config);
         apply_to_egui(&self.theme_mgr.theme, ctx, reload_font);
         self.ui_theme = UiTheme::from(&self.theme_mgr.theme);
         self.ql_palette = QuickLookPalette::from(&self.theme_mgr.theme);
     }
 
     pub(crate) fn apply_mgr_overlay_live(&mut self, ctx: &egui::Context) {
-        self.glaza_config.save_config_toml();
-        self.yazi_config = self.yazi_base_config.merged_with_glaza(&self.glaza_config);
+        self.maozi_config.save_config_toml();
+        self.yazi_config = self.yazi_base_config.merged_with_maozi(&self.maozi_config);
         let (stage_ratio, parent_ratio) = compute_workspace_ratios(self.yazi_config.mgr.ratio);
         self.workspace.stage_ratio = stage_ratio;
         self.workspace.parent_ratio = parent_ratio;
@@ -258,7 +258,7 @@ impl GlazaApp {
             Some(dir) => YaziConfig::load_from_dir(dir),
             None => YaziConfig::load_from_env(),
         };
-        self.yazi_config = self.yazi_base_config.merged_with_glaza(&self.glaza_config);
+        self.yazi_config = self.yazi_base_config.merged_with_maozi(&self.maozi_config);
         let (stage_ratio, parent_ratio) = compute_workspace_ratios(self.yazi_config.mgr.ratio);
         self.workspace.stage_ratio = stage_ratio;
         self.workspace.parent_ratio = parent_ratio;
@@ -270,20 +270,20 @@ impl GlazaApp {
             Some(dir) => YaziConfig::load_from_dir(dir),
             None => YaziConfig::load_from_env(),
         };
-        self.glaza_config = match &self.glaza_config.config_dir {
-            Some(dir) => GlazaConfig::load_from_dir(dir),
-            None => GlazaConfig::load_from_env(),
+        self.maozi_config = match &self.maozi_config.config_dir {
+            Some(dir) => MaoziConfig::load_from_dir(dir),
+            None => MaoziConfig::load_from_env(),
         };
-        self.yazi_config = self.yazi_base_config.merged_with_glaza(&self.glaza_config);
-        glaza_platform::set_tool_overrides(&self.glaza_config.tools);
-        self.keymap.reload(&self.yazi_base_config, &self.glaza_config);
-        self.font_draft = self.glaza_config.ui.font_family.clone().unwrap_or_default();
+        self.yazi_config = self.yazi_base_config.merged_with_maozi(&self.maozi_config);
+        maozi_platform::set_tool_overrides(&self.maozi_config.tools);
+        self.keymap.reload(&self.yazi_base_config, &self.maozi_config);
+        self.font_draft = self.maozi_config.ui.font_family.clone().unwrap_or_default();
         self.font_error = None;
         self.reload_theme(ctx);
-        if let Some(show) = self.glaza_config.ui.show_preview {
+        if let Some(show) = self.maozi_config.ui.show_preview {
             self.preview.show_preview = show;
         }
-        if let Some(show_meta) = self.glaza_config.ui.show_metadata {
+        if let Some(show_meta) = self.maozi_config.ui.show_metadata {
             self.preview.show_metadata = show_meta;
         }
         let (stage_ratio, parent_ratio) = compute_workspace_ratios(self.yazi_config.mgr.ratio);
@@ -300,7 +300,7 @@ impl GlazaApp {
             .as_ref()
             .map(|s| PathBuf::from(&s.cwd))
             .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_else(|| PathBuf::from(glaza_platform::default_root_dir()));
+            .unwrap_or_else(|| PathBuf::from(maozi_platform::default_root_dir()));
         self.client = None;
         self.session = None;
         self.plugin_init_error = None;
@@ -353,9 +353,9 @@ impl GlazaApp {
     pub(crate) fn expand_home_path(&self, raw: &str) -> String {
         let trimmed = raw.trim();
         if trimmed == "~" && self.home_dir.is_none() {
-            return glaza_platform::default_root_dir();
+            return maozi_platform::default_root_dir();
         }
-        glaza_platform::expand_home_path_with_base(
+        maozi_platform::expand_home_path_with_base(
             trimmed,
             self.home_dir.as_deref().map(Path::new),
         )
@@ -383,7 +383,7 @@ fn compute_workspace_ratios(ratio: [u16; 3]) -> (f32, f32) {
     (stage_ratio, parent_ratio)
 }
 
-impl eframe::App for GlazaApp {
+impl eframe::App for MaoziApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_events(&ctx);

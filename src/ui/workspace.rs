@@ -1,5 +1,5 @@
 use crate::{
-    app::GlazaApp,
+    app::MaoziApp,
     state::SplitMode,
     ui::{
         pane::{draw_pane_panel, draw_parent_column},
@@ -9,7 +9,7 @@ use crate::{
 use eframe::egui::{self, Frame, Margin, Pos2, Rect, Sense, Ui, Vec2};
 
 /// Renders the central workspace with Miller columns or split panes plus the shared preview panel.
-pub(crate) fn draw_workspace(app: &mut GlazaApp, ui: &mut Ui) {
+pub(crate) fn draw_workspace(app: &mut MaoziApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let t = app.ui_theme.clone();
     egui::CentralPanel::default()

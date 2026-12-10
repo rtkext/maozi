@@ -11,8 +11,8 @@ use crate::{
 use eframe::egui::{
     self, Align, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea, Stroke, Ui,
 };
-use glaza_keymap::{ACTION_DEFS, ActionId, BindingOrigin, KeymapMode};
-use glaza_yazi_config::discover_glaza_config_dir;
+use maozi_keymap::{ACTION_DEFS, ActionId, BindingOrigin, KeymapMode};
+use maozi_yazi_config::discover_maozi_config_dir;
 
 #[expect(clippy::too_many_arguments)]
 pub(super) fn draw_keybindings_tab(
@@ -25,7 +25,7 @@ pub(super) fn draw_keybindings_tab(
     custom_rule: &mut CustomRuleDraft,
     t: &UiTheme,
 ) {
-    tui_section_header(ui, "Keymap Layers (Yazi keymap.toml + Glaza Overlay)", t);
+    tui_section_header(ui, "Keymap Layers (Yazi keymap.toml + Maozi Overlay)", t);
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(filter)
@@ -52,14 +52,14 @@ pub(super) fn draw_keybindings_tab(
                 ui.selectable_value(&mut mode, KeymapMode::StrictYazi, "Strict Yazi Defaults");
             });
         if mode != mc.app.keymap.mode() {
-            mc.app.keymap.set_mode(mode, &mut mc.app.glaza_config);
+            mc.app.keymap.set_mode(mode, &mut mc.app.maozi_config);
         }
     });
 
     ui.horizontal(|ui| {
         ui.label(RichText::new("Legend:").monospace().size(10.5).color(t.text_muted));
         draw_pill(ui, "yazi/preset", t.elevated_bg, t.cyan);
-        draw_pill(ui, "glaza overlay", t.elevated_bg, t.amber);
+        draw_pill(ui, "maozi overlay", t.elevated_bg, t.amber);
     });
 
     if let Some(cap_id) = *capturing {
@@ -71,20 +71,20 @@ pub(super) fn draw_keybindings_tab(
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         if ui
-            .button(RichText::new("Edit Glaza keymap.toml").monospace().size(11.5))
+            .button(RichText::new("Edit Maozi keymap.toml").monospace().size(11.5))
             .clicked()
         {
-            let glaza_dir = mc
+            let maozi_dir = mc
                 .app
-                .glaza_config
+                .maozi_config
                 .config_dir
                 .clone()
-                .or_else(discover_glaza_config_dir);
-            let fallback = mc.app.keymap.glaza_keymap_toml();
-            *editor = Some(if let Some(dir) = glaza_dir {
+                .or_else(discover_maozi_config_dir);
+            let fallback = mc.app.keymap.maozi_keymap_toml();
+            *editor = Some(if let Some(dir) = maozi_dir {
                 open_file_editor(&dir.join("keymap.toml"), true, false, fallback)
             } else {
-                read_only_viewer("~/.config/glaza/keymap.toml", fallback)
+                read_only_viewer("~/.config/maozi/keymap.toml", fallback)
             });
         }
         if let Some(yazi_dir) = mc.app.yazi_base_config.config_dir.clone()
@@ -104,17 +104,17 @@ pub(super) fn draw_keybindings_tab(
             .clicked()
         {
             *editor = Some(read_only_viewer(
-                "Effective Yazi + Glaza keymap.toml",
+                "Effective Yazi + Maozi keymap.toml",
                 mc.app.keymap.export_yazi_toml(),
             ));
         }
         if ui
-            .button(RichText::new("Reset Glaza Keymap Overlay").monospace().size(11.5))
+            .button(RichText::new("Reset Maozi Keymap Overlay").monospace().size(11.5))
             .clicked()
         {
             mc.app.keymap.reset_all();
             mc.app
-                .show_toast("Cleared Glaza keymap.toml overlay — using Yazi + preset", false);
+                .show_toast("Cleared Maozi keymap.toml overlay — using Yazi + preset", false);
         }
     });
 }
@@ -231,7 +231,7 @@ fn draw_action_list(
                     for c in combos {
                         let origin = mc.app.keymap.binding_origin(def.id, &c);
                         let key_color = match origin {
-                            BindingOrigin::Glaza => t.amber,
+                            BindingOrigin::Maozi => t.amber,
                             BindingOrigin::Yazi => t.cyan,
                             BindingOrigin::Preset => t.accent,
                         };
@@ -258,7 +258,7 @@ fn draw_action_list(
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .small_button("↺")
-                        .on_hover_text("Reset Glaza overlay for this action")
+                        .on_hover_text("Reset Maozi overlay for this action")
                         .clicked()
                     {
                         mc.app.keymap.reset_action(def.id);
@@ -282,7 +282,7 @@ fn draw_action_list(
             );
             for custom in &custom_snapshot {
                 let col = match custom.origin {
-                    BindingOrigin::Glaza => t.amber,
+                    BindingOrigin::Maozi => t.amber,
                     _ => t.cyan,
                 };
                 ui.horizontal(|ui| {

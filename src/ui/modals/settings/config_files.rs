@@ -1,12 +1,12 @@
 use super::{ModalCtx, widgets::tui_section_header};
 use crate::{
-    app::GlazaApp,
+    app::MaoziApp,
     state::ConfigEditorState,
     ui::{theme_bridge::UiTheme, widgets::draw_pill},
 };
 use eframe::egui::{self, Align, CornerRadius, FontId, Frame, Key, Layout, Margin, RichText, ScrollArea, Stroke, Ui};
-use glaza_platform::{open_with_default, reveal_in_finder};
-use glaza_yazi_config::{discover_glaza_config_dir, validate_toml_str};
+use maozi_platform::{open_with_default, reveal_in_finder};
+use maozi_yazi_config::{discover_maozi_config_dir, validate_toml_str};
 use std::{fs, path::Path};
 
 pub(super) fn draw_config_files_tab(
@@ -49,18 +49,18 @@ pub(super) fn draw_config_files_tab(
     }
 
     ui.add_space(10.0);
-    tui_section_header(ui, "Layer 2: Glaza Overlay (TOML only, created on demand)", t);
-    let glaza_dir = mc
+    tui_section_header(ui, "Layer 2: Maozi Overlay (TOML only, created on demand)", t);
+    let maozi_dir = mc
         .app
-        .glaza_config
+        .maozi_config
         .config_dir
         .clone()
-        .or_else(discover_glaza_config_dir);
-    if let Some(dir) = glaza_dir {
+        .or_else(discover_maozi_config_dir);
+    if let Some(dir) = maozi_dir {
         for (name, template, needs_restart) in [
-            ("config.toml", mc.app.glaza_config.to_config_toml_string(), true),
-            ("keymap.toml", mc.app.keymap.glaza_keymap_toml(), false),
-            ("theme.toml", starter_template("glaza_theme.toml", mc), false),
+            ("config.toml", mc.app.maozi_config.to_config_toml_string(), true),
+            ("keymap.toml", mc.app.keymap.maozi_keymap_toml(), false),
+            ("theme.toml", starter_template("maozi_theme.toml", mc), false),
         ] {
             let path = dir.join(name);
             draw_path_row_common(
@@ -84,7 +84,7 @@ pub(super) fn draw_config_files_tab(
             .clicked()
         {
             mc.app.reload_all_configs(mc.ctx);
-            mc.app.show_toast("Reloaded Yazi + Glaza configs", false);
+            mc.app.show_toast("Reloaded Yazi + Maozi configs", false);
         }
     });
 }
@@ -190,7 +190,7 @@ pub(super) fn starter_template(kind: &str, mc: &ModalCtx<'_>) -> String {
         "yazi_theme.toml" => "# Yazi theme.toml\n# https://yazi-rs.github.io/docs/configuration/theme\n\n[flavor]\n# dark = \"catppuccin-mocha\"\n".to_owned(),
         "init.lua" => "-- Yazi init.lua\n-- Executed on Yazi session startup\n".to_owned(),
         "package.toml" => "# Yazi package.toml (managed by `ya pkg`)\n\n[plugin]\ndeps = []\n\n[flavor]\ndeps = []\n".to_owned(),
-        "glaza_theme.toml" => "# Glaza theme.toml color/font overrides\n# accent = \"#a0bfe5\"\n# mono_size = 12.5\n# row_height = 24.0\n".to_owned(),
+        "maozi_theme.toml" => "# Maozi theme.toml color/font overrides\n# accent = \"#a0bfe5\"\n# mono_size = 12.5\n# row_height = 24.0\n".to_owned(),
         _ => String::new(),
     }
 }
@@ -300,7 +300,7 @@ pub(super) fn draw_config_editor(
 }
 
 pub(super) fn apply_config_editor_save(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     ctx: &egui::Context,
     ed: &mut ConfigEditorState,
     path: &Path,

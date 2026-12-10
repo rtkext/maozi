@@ -1,11 +1,11 @@
-use super::GlazaApp;
+use super::MaoziApp;
 use crate::state::{HistoryOp, ModalState, SettingsTab, SplitMode};
 use eframe::egui::{self, Key};
-use glaza_keymap::ActionId;
-pub(crate) use glaza_quicklook::extract_combos_from_events;
-use glaza_yazi::Action;
+use maozi_keymap::ActionId;
+pub(crate) use maozi_quicklook::extract_combos_from_events;
+use maozi_yazi::Action;
 
-impl GlazaApp {
+impl MaoziApp {
     /// Process keyboard events for modal dismissal, global shortcuts, and keymap sequences.
     pub(crate) fn handle_keyboard(&mut self, ctx: &egui::Context) {
         if self.modal.is_some() {
@@ -168,14 +168,14 @@ impl GlazaApp {
 #[cfg(test)]
 mod tests {
     use crate::{
-        app::GlazaApp,
+        app::MaoziApp,
         state::{ModalState, PreviewState},
     };
     use eframe::egui::{self, Event, Key, Modifiers, RawInput, Rect, Vec2};
-    use glaza_keymap::ActionId;
-    use glaza_preview::PreviewData;
-    use glaza_yazi::{Entry, Snapshot};
-    use glaza_yazi_config::{GlazaConfig, YaziConfig};
+    use maozi_keymap::ActionId;
+    use maozi_preview::PreviewData;
+    use maozi_yazi::{Entry, Snapshot};
+    use maozi_yazi_config::{MaoziConfig, YaziConfig};
     use std::{fs, path::PathBuf, sync::Arc};
 
     struct TestDir(PathBuf);
@@ -184,7 +184,7 @@ mod tests {
             static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "glaza-input-{tag}-{}-{n}",
+                "maozi-input-{tag}-{}-{n}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&path);
@@ -228,14 +228,14 @@ mod tests {
         }
     }
 
-    fn setup_app_with_files(ctx: &egui::Context) -> (TestDir, GlazaApp, Vec<Entry>) {
+    fn setup_app_with_files(ctx: &egui::Context) -> (TestDir, MaoziApp, Vec<Entry>) {
         let root = TestDir::new("ql");
         let files_dir = root.0.join("files");
         let yazi_dir = root.0.join("yazi");
-        let glaza_dir = root.0.join("glaza");
+        let maozi_dir = root.0.join("maozi");
         fs::create_dir_all(&files_dir).unwrap();
         fs::create_dir_all(&yazi_dir).unwrap();
-        fs::create_dir_all(&glaza_dir).unwrap();
+        fs::create_dir_all(&maozi_dir).unwrap();
 
         let entries = vec![
             make_entry(&files_dir, "alpha.txt", "alpha content"),
@@ -255,8 +255,8 @@ mod tests {
                 .unwrap(),
         );
         let yazi_cfg = YaziConfig::load_from_dir(&yazi_dir);
-        let glaza_cfg = GlazaConfig::load_from_dir(&glaza_dir);
-        let mut app = GlazaApp::from_loaded(ctx, runtime, None, yazi_cfg, glaza_cfg);
+        let maozi_cfg = MaoziConfig::load_from_dir(&maozi_dir);
+        let mut app = MaoziApp::from_loaded(ctx, runtime, None, yazi_cfg, maozi_cfg);
         app.workspace.panes[0].snapshot = Some(Arc::new(snap));
         // Warm cached previews so QuickLook transitions synchronously inside tests.
         app.preview.state = PreviewState::Loaded {
@@ -278,7 +278,7 @@ mod tests {
         (root, app, entries)
     }
 
-    fn dispatch_key(app: &mut GlazaApp, ctx: &egui::Context, events: Vec<Event>) {
+    fn dispatch_key(app: &mut MaoziApp, ctx: &egui::Context, events: Vec<Event>) {
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0))),
             events,
@@ -459,7 +459,7 @@ mod tests {
 
         // Late QuickLookEvent::Loaded from an older seq (even matching the same path) must be ignored.
         if let Some(ql) = &app.quicklook {
-            let _ = ql.tx.send(glaza_quicklook::QuickLookEvent::Loaded {
+            let _ = ql.tx.send(maozi_quicklook::QuickLookEvent::Loaded {
                 seq: ql_seq_beta.saturating_sub(1),
                 path: entries[1].path.clone(),
                 fallback_bytes: entries[1].size,
@@ -483,7 +483,7 @@ mod tests {
 
         // Matching seq delivers beta.txt cleanly.
         if let Some(ql) = &app.quicklook {
-            let _ = ql.tx.send(glaza_quicklook::QuickLookEvent::Loaded {
+            let _ = ql.tx.send(maozi_quicklook::QuickLookEvent::Loaded {
                 seq: ql_seq_beta,
                 path: entries[1].path.clone(),
                 fallback_bytes: entries[1].size,
@@ -516,7 +516,7 @@ mod tests {
 
     #[test]
     fn native_trash_plugin_routes_gui_trash_action_when_enabled() {
-        use glaza_yazi::Action;
+        use maozi_yazi::Action;
         let ctx = egui::Context::default();
         let (root, mut app, _entries) = setup_app_with_files(&ctx);
         let yazi_dir = root.0.join("yazi");
@@ -528,10 +528,10 @@ mod tests {
         ));
 
         // Install native-trash.yazi into test yazi_dir and switch setting to Auto -> Finder.
-        glaza_yazi_config::install_bundled_plugin_to(&yazi_dir, "native-trash", false).unwrap();
+        maozi_yazi_config::install_bundled_plugin_to(&yazi_dir, "native-trash", false).unwrap();
         app.yazi_base_config = YaziConfig::load_from_dir(&yazi_dir);
-        app.glaza_config.plugins.native_trash = glaza_yazi_config::NativeTrashBackend::Auto;
-        app.yazi_config = app.yazi_base_config.merged_with_glaza(&app.glaza_config);
+        app.maozi_config.plugins.native_trash = maozi_yazi_config::NativeTrashBackend::Auto;
+        app.yazi_config = app.yazi_base_config.merged_with_maozi(&app.maozi_config);
         match app.resolve_trash_action() {
             Action::Plugin { name, args } => {
                 assert_eq!(name, "native-trash");
@@ -540,7 +540,7 @@ mod tests {
             other => panic!("expected native-trash plugin action, got {other:?}"),
         }
 
-        app.glaza_config.plugins.native_trash = glaza_yazi_config::NativeTrashBackend::Finder;
+        app.maozi_config.plugins.native_trash = maozi_yazi_config::NativeTrashBackend::Finder;
         match app.resolve_trash_action() {
             Action::Plugin { name, args } => {
                 assert_eq!(name, "native-trash");
@@ -550,8 +550,8 @@ mod tests {
         }
 
         // Disabling native-trash in [plugins].disabled falls back cleanly to Yazi remove.
-        app.glaza_config.plugins.disabled.push("native-trash".to_owned());
-        app.yazi_config = app.yazi_base_config.merged_with_glaza(&app.glaza_config);
+        app.maozi_config.plugins.disabled.push("native-trash".to_owned());
+        app.yazi_config = app.yazi_base_config.merged_with_maozi(&app.maozi_config);
         assert!(matches!(
             app.resolve_trash_action(),
             Action::Remove { permanently: false }
@@ -560,8 +560,8 @@ mod tests {
 
     #[test]
     fn quick_look_pdf_scroll_cache_and_file_navigation_work_together() {
-        use glaza_preview::PreviewData;
-        use glaza_quicklook::{QuickLookEvent, QuickLookState, process_quicklook_input};
+        use maozi_preview::PreviewData;
+        use maozi_quicklook::{QuickLookEvent, QuickLookState, process_quicklook_input};
         let ctx = egui::Context::default();
         let (_root, mut app, entries) = setup_app_with_files(&ctx);
 
@@ -627,13 +627,13 @@ mod tests {
             panic!("expected QuickLook session");
         }
 
-        fn dispatch_ql_key(app: &mut GlazaApp, ctx: &egui::Context, events: Vec<Event>) {
+        fn dispatch_ql_key(app: &mut MaoziApp, ctx: &egui::Context, events: Vec<Event>) {
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0))),
                 events,
                 ..Default::default()
             };
-            let mut outcome = glaza_quicklook::QuickLookInputOutcome::default();
+            let mut outcome = maozi_quicklook::QuickLookInputOutcome::default();
             let mut out = ctx.run_ui(input, |ui| {
                 if let Some(ql) = &mut app.quicklook {
                     outcome = process_quicklook_input(&mut ql.state, ui.ctx(), &[]);

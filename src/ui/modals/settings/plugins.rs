@@ -4,7 +4,7 @@ use super::{
 };
 use crate::ui::{theme_bridge::UiTheme, widgets::draw_pill};
 use eframe::egui::{self, Align, CornerRadius, FontId, Frame, Layout, Margin, RichText, Stroke, Ui};
-use glaza_yazi_config::{
+use maozi_yazi_config::{
     NativeTrashBackend, discover_bundled_plugins, install_all_bundled_plugins,
     install_bundled_plugin, is_bundled_plugin_installed_in, split_command_args,
 };
@@ -18,7 +18,7 @@ pub(super) fn draw_plugins_tab(
     tui_section_header(ui, "[plugins] Yazi Plugin Runtime & Bridges", t);
     ui.label(
         RichText::new(
-            "Glaza mounts ~/.config/yazi/plugins/*.yazi and init.lua into the Yazi session and bridges previewers, spotters, and actions.",
+            "Maozi mounts ~/.config/yazi/plugins/*.yazi and init.lua into the Yazi session and bridges previewers, spotters, and actions.",
         )
         .monospace()
         .size(11.0)
@@ -28,7 +28,7 @@ pub(super) fn draw_plugins_tab(
 
     let mut plugins_changed = false;
     let mut needs_restart = false;
-    let plugins_cfg = mc.app.glaza_config.plugins.clone();
+    let plugins_cfg = mc.app.maozi_config.plugins.clone();
 
     if let Some(next) = tui_bool_row(
         ui,
@@ -38,7 +38,7 @@ pub(super) fn draw_plugins_tab(
         !plugins_cfg.enabled,
         t,
     ) {
-        mc.app.glaza_config.plugins.enabled = next;
+        mc.app.maozi_config.plugins.enabled = next;
         plugins_changed = true;
         needs_restart = true;
     }
@@ -51,7 +51,7 @@ pub(super) fn draw_plugins_tab(
         !plugins_cfg.run_previewers,
         t,
     ) {
-        mc.app.glaza_config.plugins.run_previewers = next;
+        mc.app.maozi_config.plugins.run_previewers = next;
         plugins_changed = true;
     }
 
@@ -63,11 +63,11 @@ pub(super) fn draw_plugins_tab(
         !plugins_cfg.run_spotters,
         t,
     ) {
-        mc.app.glaza_config.plugins.run_spotters = next;
+        mc.app.maozi_config.plugins.run_spotters = next;
         plugins_changed = true;
     }
 
-    let cur_trash = mc.app.glaza_config.plugins.native_trash;
+    let cur_trash = mc.app.maozi_config.plugins.native_trash;
     ui.horizontal(|ui| {
         tui_key_label(ui, "plugins.native_trash", !cur_trash.is_off(), t);
         for (mode, label, tip) in [
@@ -103,7 +103,7 @@ pub(super) fn draw_plugins_tab(
                 .clicked()
                 && !active
             {
-                mc.app.glaza_config.plugins.native_trash = mode;
+                mc.app.maozi_config.plugins.native_trash = mode;
                 plugins_changed = true;
                 if !mode.is_off() {
                     let needs_install = mc
@@ -253,16 +253,16 @@ pub(super) fn draw_plugins_tab(
         if let Some(name) = toggle_disable {
             if let Some(pos) = mc
                 .app
-                .glaza_config
+                .maozi_config
                 .plugins
                 .disabled
                 .iter()
                 .position(|d| d == &name)
             {
-                mc.app.glaza_config.plugins.disabled.remove(pos);
+                mc.app.maozi_config.plugins.disabled.remove(pos);
             } else {
-                mc.app.glaza_config.plugins.disabled.push(name);
-                mc.app.glaza_config.plugins.disabled.sort();
+                mc.app.maozi_config.plugins.disabled.push(name);
+                mc.app.maozi_config.plugins.disabled.sort();
             }
             plugins_changed = true;
             needs_restart = true;
@@ -275,11 +275,11 @@ pub(super) fn draw_plugins_tab(
     }
 
     if plugins_changed {
-        mc.app.glaza_config.save_config_toml();
+        mc.app.maozi_config.save_config_toml();
         mc.app.yazi_config = mc
             .app
             .yazi_base_config
-            .merged_with_glaza(&mc.app.glaza_config);
+            .merged_with_maozi(&mc.app.maozi_config);
         if needs_restart {
             mc.app.restart_yazi_session(mc.ctx);
         }
@@ -330,7 +330,7 @@ pub(super) fn draw_plugins_tab(
         && !lua_cmds.is_empty()
     {
         ui.add_space(8.0);
-        tui_section_header(ui, "Lua Commands (_G.glaza.register_command)", t);
+        tui_section_header(ui, "Lua Commands (_G.maozi.register_command)", t);
         for cmd in &lua_cmds {
             ui.horizontal(|ui| {
                 draw_pill(ui, "lua", t.elevated_bg, t.cyan);
@@ -354,7 +354,7 @@ pub(super) fn draw_plugins_tab(
                         mc.app.run_lua_command(&cmd.name, Vec::new(), mc.ctx);
                     }
                     ui.label(
-                        RichText::new(format!("glaza:lua {}", cmd.name))
+                        RichText::new(format!("maozi:lua {}", cmd.name))
                             .monospace()
                             .size(10.5)
                             .color(t.text_muted),
@@ -415,10 +415,10 @@ fn draw_bundled_plugins_section(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme)
             match install_all_bundled_plugins(true) {
                 Ok(reports) => {
                     if reports.iter().any(|r| r.plugin_name == "native-trash")
-                        && mc.app.glaza_config.plugins.native_trash.is_off()
+                        && mc.app.maozi_config.plugins.native_trash.is_off()
                     {
-                        mc.app.glaza_config.plugins.native_trash = NativeTrashBackend::Auto;
-                        mc.app.glaza_config.save_config_toml();
+                        mc.app.maozi_config.plugins.native_trash = NativeTrashBackend::Auto;
+                        mc.app.maozi_config.save_config_toml();
                     }
                     mc.app.reload_all_configs(mc.ctx);
                     mc.app.restart_yazi_session(mc.ctx);
@@ -434,7 +434,7 @@ fn draw_bundled_plugins_section(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme)
 
     if bundled.is_empty() {
         ui.label(
-            RichText::new("No plugins found in GLAZA_PLUGINS_DIR or third-party/yazi-plugins.")
+            RichText::new("No plugins found in MAOZI_PLUGINS_DIR or third-party/yazi-plugins.")
                 .monospace()
                 .size(10.5)
                 .color(t.text_dim),
@@ -481,11 +481,11 @@ fn draw_bundled_plugins_section(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme)
                                 match install_bundled_plugin(&plug.name, true) {
                                     Ok(rep) => {
                                         if rep.plugin_name == "native-trash"
-                                            && mc.app.glaza_config.plugins.native_trash.is_off()
+                                            && mc.app.maozi_config.plugins.native_trash.is_off()
                                         {
-                                            mc.app.glaza_config.plugins.native_trash =
+                                            mc.app.maozi_config.plugins.native_trash =
                                                 NativeTrashBackend::Auto;
-                                            mc.app.glaza_config.save_config_toml();
+                                            mc.app.maozi_config.save_config_toml();
                                         }
                                         mc.app.reload_all_configs(mc.ctx);
                                         mc.app.restart_yazi_session(mc.ctx);

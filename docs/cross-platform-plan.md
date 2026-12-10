@@ -1,60 +1,60 @@
 # Cross-Platform System Transition Layer Plan (`macOS` / `Linux` / `Windows`)
 
-Architectural roadmap for isolating OS-specific behavior, external CLI tools, filesystem/trash semantics, and desktop integrations behind `crates/glaza-platform` so the UI (`src/`, `crates/glaza-quicklook`) and core crates (`crates/glaza-yazi`, `crates/glaza-yazi-config`, `crates/glaza-preview`, `crates/glaza-keymap`, `crates/glaza-theme`) stay platform-agnostic.
+Architectural roadmap for isolating OS-specific behavior, external CLI tools, filesystem/trash semantics, and desktop integrations behind `crates/maozi-platform` so the UI (`src/`, `crates/maozi-quicklook`) and core crates (`crates/maozi-yazi`, `crates/maozi-yazi-config`, `crates/maozi-preview`, `crates/maozi-keymap`, `crates/maozi-theme`) stay platform-agnostic.
 
 ---
 
 ## Target Layering
 
 ```text
-egui core        : src/, crates/glaza-quicklook
+egui core        : src/, crates/maozi-quicklook
                         │
                         ▼
-internal core    : crates/glaza-yazi, crates/glaza-yazi-config,
-                   crates/glaza-preview, crates/glaza-keymap, crates/glaza-theme
+internal core    : crates/maozi-yazi, crates/maozi-yazi-config,
+                   crates/maozi-preview, crates/maozi-keymap, crates/maozi-theme
                         │
                         ▼
-transition layer : crates/glaza-platform  ──►  {macos, linux, windows} backends + ToolResolver
+transition layer : crates/maozi-platform  ──►  {macos, linux, windows} backends + ToolResolver
 ```
 
 ### Architectural Invariants
 
-1. Zero `#[cfg(target_os)]` and zero direct `std::process::Command` / `tokio::process::Command` spawns in `internal core` crates (`glaza-yazi`, `glaza-yazi-config`, `glaza-preview`, `glaza-keymap`, `glaza-theme`).
-2. Zero hardcoded POSIX-only paths (`"/tmp"`, `"/"`, `"~/.config"`, `"/opt/homebrew/bin"`) or POSIX shell quoting outside `glaza-platform`.
-3. `glaza-platform` remains at the bottom of the Cargo workspace DAG (`AGENTS.md` §1) with zero dependencies on upper crates or `egui`. User tool overrides (`[tools]` in `config.toml`) are passed downward as plain data (`ToolOverrides`).
+1. Zero `#[cfg(target_os)]` and zero direct `std::process::Command` / `tokio::process::Command` spawns in `internal core` crates (`maozi-yazi`, `maozi-yazi-config`, `maozi-preview`, `maozi-keymap`, `maozi-theme`).
+2. Zero hardcoded POSIX-only paths (`"/tmp"`, `"/"`, `"~/.config"`, `"/opt/homebrew/bin"`) or POSIX shell quoting outside `maozi-platform`.
+3. `maozi-platform` remains at the bottom of the Cargo workspace DAG (`AGENTS.md` §1) with zero dependencies on upper crates or `egui`. User tool overrides (`[tools]` in `config.toml`) are passed downward as plain data (`ToolOverrides`).
 4. Every wave keeps `--locked --offline` builds passing cleanly; any new `Cargo.lock` dependency additions are deferred until explicitly approved.
 
 ---
 
 ## Wave 1 — Foundation: `ToolResolver`, OS Paths/Shell Env, Timezone & Fonts (No new crates)
 
-- [x] **1.1 Unified `ToolResolver` (`crates/glaza-platform/src/tools.rs`)**
-  - `ToolOverrides` map + `GLAZA_TOOL_<NAME>` env override -> `PATH` search respecting `EXE_SUFFIX`/`PATHEXT` (`.exe`, `.cmd`, `.bat` on Windows) -> OS standard install locations (Homebrew, `/usr/local/bin`, `/usr/bin`, `~/.local/bin`, `Program Files`, WinGet, Scoop).
+- [x] **1.1 Unified `ToolResolver` (`crates/maozi-platform/src/tools.rs`)**
+  - `ToolOverrides` map + `MAOZI_TOOL_<NAME>` env override -> `PATH` search respecting `EXE_SUFFIX`/`PATHEXT` (`.exe`, `.cmd`, `.bat` on Windows) -> OS standard install locations (Homebrew, `/usr/local/bin`, `/usr/bin`, `~/.local/bin`, `Program Files`, WinGet, Scoop).
   - Deduplicate `find_tool_bin` from `document.rs` and `media.rs`; route `ffmpeg`, `ffprobe`, `pdftoppm`, `rsvg-convert`, `unzip`, `zipinfo`, `tar`, `7zz`/`7z`, `file`, `zoxide`, `fd`, `rg`, `yazi`, `ya` through `tools::find_tool`.
-- [x] **1.2 Unified OS Paths & Shell (`crates/glaza-platform/src/env.rs`)**
-  - `user_home_dir()`, `user_config_base_dir()`, `glaza_config_dir()`, `yazi_config_dir()` (XDG on Unix; `%APPDATA%` + `%USERPROFILE%` on Windows).
+- [x] **1.2 Unified OS Paths & Shell (`crates/maozi-platform/src/env.rs`)**
+  - `user_home_dir()`, `user_config_base_dir()`, `maozi_config_dir()`, `yazi_config_dir()` (XDG on Unix; `%APPDATA%` + `%USERPROFILE%` on Windows).
   - `yazi_socket_temp_root()` (short `/tmp` root on Unix for `AF_UNIX` path-length limits, `std::env::temp_dir()` on Windows).
   - `default_root_dir()`, `expand_home_path()`, `shell_quote()`, `run_shell_command()` (POSIX `sh -c` vs Windows `pwsh`/`cmd`).
 - [x] **1.3 Remove Platform Leaks from `internal core` & App Shell**
-  - Add `[tools]` override map to `GlazaConfig` (`glaza-yazi-config`).
-  - Connect `glaza-yazi-config` -> `glaza-platform` (keeping acyclic DAG) so `discover_*_config_dir` and `expand_yazi_command` delegate to `glaza_platform::env`.
-  - Migrate `glaza-yazi/src/session.rs` (`find_binaries`, `tempdir_in`) and `glaza-preview/src/search.rs` (`fd`, `rg`) to `glaza-platform`.
-  - Replace hardcoded `"/"` / `"~/.config"` fallbacks in `src/app/{commands,yazi_bridge}.rs` with `glaza_platform::env`.
+  - Add `[tools]` override map to `MaoziConfig` (`maozi-yazi-config`).
+  - Connect `maozi-yazi-config` -> `maozi-platform` (keeping acyclic DAG) so `discover_*_config_dir` and `expand_yazi_command` delegate to `maozi_platform::env`.
+  - Migrate `maozi-yazi/src/session.rs` (`find_binaries`, `tempdir_in`) and `maozi-preview/src/search.rs` (`fd`, `rg`) to `maozi-platform`.
+  - Replace hardcoded `"/"` / `"~/.config"` fallbacks in `src/app/{commands,yazi_bridge}.rs` with `maozi_platform::env`.
 - [x] **1.4 Non-macOS Metadata Timezone & Font Discovery**
   - Implement `local_gmt_offset_secs` for Linux/Unix (`localtime_r` `tm_gmtoff`) and Windows (`GetTimeZoneInformation`) instead of returning UTC `0`.
-  - Extend `crates/glaza-platform/src/fonts.rs` with Windows font directories (`%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts`) and cross-platform home expansion.
+  - Extend `crates/maozi-platform/src/fonts.rs` with Windows font directories (`%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts`) and cross-platform home expansion.
 
 ---
 
 ## Wave 2 — OS Integration Parity: Trash/Undo & `DesktopBridge`
 
-- [x] **2.1 `TrashBackend` (`crates/glaza-platform/src/trash/`) & `glaza-yazi` Undo Abstraction**
-  - Replace `trash_directory()` + `(dev, ino)`-only matching in `glaza-yazi/src/{undo,client}.rs` with a platform `TrashRecord` contract:
+- [x] **2.1 `TrashBackend` (`crates/maozi-platform/src/trash/`) & `maozi-yazi` Undo Abstraction**
+  - Replace `trash_directory()` + `(dev, ino)`-only matching in `maozi-yazi/src/{undo,client}.rs` with a platform `TrashRecord` contract:
     - macOS: `/usr/bin/trash` / Finder + `~/.Trash` `(dev, ino)` restore.
     - Linux: XDG Trash (`$XDG_DATA_HOME/Trash/files` + `info/*.trashinfo` cleanup on restore).
     - Windows: Win32 `IFileOperation` / Recycle Bin or staging restore adapter + `GetFileInformationByHandle` identity.
   - Update `third-party/yazi-plugins/{native-trash,restore}.yazi/main.lua` to eliminate BSD-only `stat -f` on Linux (`stat -c` + `.trashinfo`) and support Windows trash fallback for standalone Yazi CLI.
-- [x] **2.2 `DesktopBridge` (`crates/glaza-platform/src/desktop/`)**
+- [x] **2.2 `DesktopBridge` (`crates/maozi-platform/src/desktop/`)**
   - `open_default` & `reveal_path`: macOS `open`/`open -R`, Linux `xdg-open` + D-Bus `org.freedesktop.FileManager1.ShowItems`, Windows `ShellExecuteW`/`explorer /select,`.
   - `list_applications_for_path` & `default_app_for_path`: Linux `.desktop` + `mimeapps.list`, Windows Registry `OpenWithProgids`/`AssocQueryString`.
   - `open_shell_in_terminal`: direct Linux launcher support (`wezterm`, `alacritty`, `kitty`, `ghostty`, `gnome-terminal`, `konsole`, `x-terminal-emulator`) and Windows (`wt.exe`, `wezterm`, `alacritty`, `pwsh`, `cmd`).
@@ -64,9 +64,9 @@ transition layer : crates/glaza-platform  ──►  {macos, linux, windows} bac
 
 ## Wave 3 — Rich Previews & Archives Without macOS Dependencies
 
-- [x] **3.1 PDF Provider Chain (`crates/glaza-platform/src/docs/pdf.rs`)**
+- [x] **3.1 PDF Provider Chain (`crates/maozi-platform/src/docs/pdf.rs`)**
   - `CoreGraphics` (macOS) -> `pdfinfo` + `pdftoppm` (`page_count`, metadata, and temp-file backing for `render_pdf_page_rgba_from_bytes`), optionally `pdfium-render` once approved.
-- [x] **3.2 Office Provider Chain (`crates/glaza-platform/src/docs/office.rs`)**
+- [x] **3.2 Office Provider Chain (`crates/maozi-platform/src/docs/office.rs`)**
   - `textutil` + `CoreText` PDF (macOS) -> `soffice --headless --convert-to pdf` via `ToolResolver` (Linux/Windows) -> pure-Rust ZIP/OOXML text fallback (removing external `unzip` CLI dependency).
 - [x] **3.3 Archive & File-Inspection Fallbacks (`archive.rs`, `shell.rs`)**
   - Pure-Rust `.zip`/`.tar.gz` listing & extraction (or `zip` crate upon dependency approval) so Windows does not depend on external `unzip`/`zipinfo`.
@@ -76,5 +76,5 @@ transition layer : crates/glaza-platform  ──►  {macos, linux, windows} bac
 ## Verification Targets
 
 - Primary host verification: `cargo check --workspace --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`.
-- Architectural check: verify no `#[cfg(target_os)]` or direct `Command::new` remains inside `internal core` crates (`glaza-yazi`, `glaza-yazi-config`, `glaza-preview`, `glaza-keymap`, `glaza-theme`).
+- Architectural check: verify no `#[cfg(target_os)]` or direct `Command::new` remains inside `internal core` crates (`maozi-yazi`, `maozi-yazi-config`, `maozi-preview`, `maozi-keymap`, `maozi-theme`).
 - Cross-target compile verification (CI / installed target sysroots): `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc` / `x86_64-pc-windows-gnu`.

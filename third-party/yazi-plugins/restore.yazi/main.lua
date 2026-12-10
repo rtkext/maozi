@@ -1,5 +1,5 @@
 --- @sync entry
--- Finder-like LIFO Trash restore plugin for Yazi & Glaza.
+-- Finder-like LIFO Trash restore plugin for Yazi & Maozi.
 local M = {}
 
 local function sh_quote(s)

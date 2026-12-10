@@ -1,11 +1,11 @@
-use super::GlazaApp;
+use super::MaoziApp;
 use crate::state::{AppEvent, CachedPreview, HistoryOp, ModalState, PreviewState};
 use eframe::egui::{self, ColorImage, TextureOptions};
-use glaza_preview::PreviewData;
-use glaza_yazi::{Action, Snapshot};
+use maozi_preview::PreviewData;
+use maozi_yazi::{Action, Snapshot};
 use std::{sync::Arc, time::Instant};
 
-impl GlazaApp {
+impl MaoziApp {
     /// Drain queued background events, update debounced previews, and expire toasts.
     pub(crate) fn poll_events(&mut self, ctx: &egui::Context) {
         while let Ok(ev) = self.rx.try_recv() {

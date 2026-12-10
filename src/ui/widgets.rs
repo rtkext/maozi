@@ -142,7 +142,7 @@ pub(crate) fn meta_row(ui: &mut Ui, label_w: f32, label: &str, value: &str, t: &
     ui.end_row();
 }
 
-/// Resolves a semantic color token or `#RRGGBB` string emitted by `_G.glaza` Lua hooks.
+/// Resolves a semantic color token or `#RRGGBB` string emitted by `_G.maozi` Lua hooks.
 pub(crate) fn resolve_lua_color(token: Option<&str>, t: &UiTheme) -> Color32 {
     let raw = token.map(str::trim).unwrap_or("");
     if let Some(hex) = raw.strip_prefix('#')
@@ -177,5 +177,5 @@ pub(crate) fn draw_hex_dump(
     font_size: f32,
     t: &UiTheme,
 ) {
-    glaza_quicklook::draw_hex_dump(ui, id_salt, bytes, total_bytes, font_size, &t.to_ql_palette());
+    maozi_quicklook::draw_hex_dump(ui, id_salt, bytes, total_bytes, font_size, &t.to_ql_palette());
 }

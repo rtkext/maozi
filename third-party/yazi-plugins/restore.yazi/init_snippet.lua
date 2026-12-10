@@ -1,4 +1,4 @@
--- Shared Finder-like trash history for `restore.yazi` (used by both Yazi and Glaza)
+-- Shared Finder-like trash history for `restore.yazi` (used by both Yazi and Maozi)
 ps.sub("trash", function(body)
   if not body or not body.urls or #body.urls == 0 then
     return
@@ -17,9 +17,9 @@ ps.sub("trash", function(body)
   if not f then
     return
   end
-  _G.__glaza_trash_seq = (_G.__glaza_trash_seq or 0) + 1
+  _G.__maozi_trash_seq = (_G.__maozi_trash_seq or 0) + 1
   local ts = os.time()
-  local batch = string.format("%d-%d-%d", ts, _G.__glaza_trash_seq, math.random(1000, 9999))
+  local batch = string.format("%d-%d-%d", ts, _G.__maozi_trash_seq, math.random(1000, 9999))
   for _, u in ipairs(body.urls) do
     local p = tostring(u):gsub("[\r\n\t]", "")
     if p ~= "" then

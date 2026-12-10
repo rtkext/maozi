@@ -1,5 +1,5 @@
 use crate::{
-    app::GlazaApp,
+    app::MaoziApp,
     state::{ContextTarget, HistoryOp, pane::PaneState},
     ui::{
         format::{format_home_path, format_linemode},
@@ -11,7 +11,7 @@ use eframe::egui::{
     self, Align, FontId, Layout, Modifiers, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Ui,
     Vec2,
 };
-use glaza_yazi::{Action, Entry, Snapshot};
+use maozi_yazi::{Action, Entry, Snapshot};
 use std::{collections::HashSet, path::PathBuf};
 
 /// Interaction triggered by clicking or double-clicking a row in a pane list.
@@ -23,7 +23,7 @@ enum ListInteraction {
 
 /// Renders the parent directory column in single-pane Miller-column mode.
 pub(crate) fn draw_parent_column(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     parent_ui: &mut Ui,
     rect: Rect,
     ctx: &egui::Context,
@@ -118,7 +118,7 @@ pub(crate) fn draw_parent_column(
 
 /// Renders a file list pane (optionally with a split-pane header bar).
 pub(crate) fn draw_pane_panel(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     parent_ui: &mut Ui,
     pane_id: usize,
     rect: Rect,
@@ -223,7 +223,7 @@ pub(crate) fn draw_pane_panel(
 }
 
 fn draw_pane_header(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     child_ui: &mut Ui,
     pane_id: usize,
     inner: Rect,
@@ -513,7 +513,7 @@ fn compute_scroll_offset_for_row(
 }
 
 fn handle_list_interaction(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     pane_id: usize,
     inter: ListInteraction,
     ctx: &egui::Context,
@@ -579,10 +579,10 @@ fn handle_list_interaction(
 #[cfg(test)]
 mod tests {
     use super::{compute_scroll_offset_for_row, draw_pane_panel};
-    use crate::app::GlazaApp;
+    use crate::app::MaoziApp;
     use eframe::egui::{self, Event, Key, Modifiers, Pos2, RawInput, Rect, Vec2};
-    use glaza_yazi::{Entry, Snapshot};
-    use glaza_yazi_config::{GlazaConfig, YaziConfig};
+    use maozi_yazi::{Entry, Snapshot};
+    use maozi_yazi_config::{MaoziConfig, YaziConfig};
     use std::sync::Arc;
 
     #[test]
@@ -619,12 +619,12 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        let mut app = GlazaApp::from_loaded(
+        let mut app = MaoziApp::from_loaded(
             &ctx,
             runtime,
             None,
             YaziConfig::default(),
-            GlazaConfig::default(),
+            MaoziConfig::default(),
         );
         let files: Vec<Entry> = (0..100)
             .map(|i| Entry {
@@ -651,7 +651,7 @@ mod tests {
         app.workspace.panes[0].snapshot = Some(Arc::new(snap));
 
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 240.0));
-        let step_frame = |app: &mut GlazaApp, events: Vec<Event>| {
+        let step_frame = |app: &mut MaoziApp, events: Vec<Event>| {
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0))),
                 events,

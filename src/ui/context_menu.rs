@@ -1,19 +1,19 @@
 use crate::{
-    app::GlazaApp,
+    app::MaoziApp,
     state::{ModalState, SplitMode},
 };
 use eframe::egui::{self, Frame, RichText, Stroke};
-use glaza_keymap::ActionId;
-use glaza_platform::{is_archive_path, open_with_default, reveal_in_finder};
+use maozi_keymap::ActionId;
+use maozi_platform::{is_archive_path, open_with_default, reveal_in_finder};
 use std::path::Path;
 
 /// Renders the right-click context menu popup for an entry or empty pane space.
-pub(crate) fn draw_context_menu(app: &mut GlazaApp, ctx: &egui::Context) {
+pub(crate) fn draw_context_menu(app: &mut MaoziApp, ctx: &egui::Context) {
     let Some(target) = app.context_target.clone() else {
         return;
     };
     let t = app.ui_theme.clone();
-    let popup_id = egui::Id::unique("glaza_ctx_menu");
+    let popup_id = egui::Id::unique("maozi_ctx_menu");
     let mut close_menu = false;
     let pane_id = target.pane_id;
     let has_yanked = app.workspace.panes[pane_id]

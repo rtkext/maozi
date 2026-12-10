@@ -1,6 +1,6 @@
 # restore.yazi
 
-Finder-like LIFO Trash restore plugin for Yazi 26+ and Glaza (macOS `~/.Trash` + XDG Trash fallback).
+Finder-like LIFO Trash restore plugin for Yazi 26+ and Maozi (macOS `~/.Trash` + XDG Trash fallback).
 
 ## How it works
 
@@ -9,10 +9,10 @@ Finder-like LIFO Trash restore plugin for Yazi 26+ and Glaza (macOS `~/.Trash` +
 
 ## Installation
 
-Install via Glaza CLI or `Settings -> Plugins -> Bundled Plugins`:
+Install via Maozi CLI or `Settings -> Plugins -> Bundled Plugins`:
 
 ```sh
-glaza --install-plugin restore
+maozi --install-plugin restore
 ```
 
 Or bind manually in `~/.config/yazi/keymap.toml`:

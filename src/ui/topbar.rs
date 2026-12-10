@@ -1,5 +1,5 @@
 use crate::{
-    app::GlazaApp,
+    app::MaoziApp,
     state::{HistoryOp, SplitMode},
     ui::theme_bridge::UiTheme,
 };
@@ -7,11 +7,11 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, Frame, Layout, Margin, Pos2, RichText, Sense, Stroke, Ui,
     Vec2,
 };
-use glaza_keymap::ActionId;
-use glaza_yazi::{Action, TabInfo};
+use maozi_keymap::ActionId;
+use maozi_yazi::{Action, TabInfo};
 
 /// Renders the top tab bar, preview/split toggles, and window drag area.
-pub(crate) fn draw_topbar(app: &mut GlazaApp, ui: &mut Ui) {
+pub(crate) fn draw_topbar(app: &mut MaoziApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let t = app.ui_theme.clone();
     egui::Panel::top("topbar")
@@ -49,7 +49,7 @@ pub(crate) fn draw_topbar(app: &mut GlazaApp, ui: &mut Ui) {
         });
 }
 
-fn draw_tabs_strip(app: &mut GlazaApp, ui: &mut Ui, t: &UiTheme, ctx: &egui::Context) {
+fn draw_tabs_strip(app: &mut MaoziApp, ui: &mut Ui, t: &UiTheme, ctx: &egui::Context) {
     let tabs: Vec<TabInfo> = app
         .workspace
         .active_pane()
@@ -194,7 +194,7 @@ fn draw_tabs_strip(app: &mut GlazaApp, ui: &mut Ui, t: &UiTheme, ctx: &egui::Con
     }
 }
 
-fn draw_topbar_controls(app: &mut GlazaApp, ui: &mut Ui, t: &UiTheme, ctx: &egui::Context) {
+fn draw_topbar_controls(app: &mut MaoziApp, ui: &mut Ui, t: &UiTheme, ctx: &egui::Context) {
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
 

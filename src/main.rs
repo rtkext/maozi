@@ -3,7 +3,7 @@ mod state;
 mod ui;
 
 use anyhow::Context;
-use glaza_yazi_config::{
+use maozi_yazi_config::{
     BundledInstallReport, discover_bundled_plugins, discover_yazi_config_dir,
     install_all_bundled_plugins, install_bundled_plugin, is_bundled_plugin_installed_in,
 };
@@ -80,9 +80,19 @@ fn parse_cli_args() -> Result<CliCommand, String> {
         });
     }
 
-    let start_dir = start_arg
-        .map_or_else(env::current_dir, Ok)
-        .context("Cannot determine startup directory");
+    let start_dir = match start_arg {
+        Some(dir) => Ok(dir),
+        None => env::current_dir().map(|cwd| {
+            #[cfg(target_os = "macos")]
+            if cwd == std::path::Path::new("/")
+                && let Some(home) = maozi_platform::user_home_dir()
+            {
+                return home;
+            }
+            cwd
+        }),
+    }
+    .context("Cannot determine startup directory");
     Ok(CliCommand::RunGui {
         start_dir,
         cwd_file,
@@ -91,12 +101,12 @@ fn parse_cli_args() -> Result<CliCommand, String> {
 
 fn print_usage() {
     println!(
-        "Glaza — Native desktop GUI wrapper over Yazi\n\n\
+        "Maozi — Native desktop GUI wrapper over Yazi\n\n\
 USAGE:\n  \
-  glaza [OPTIONS] [DIR]\n\n\
+  maozi [OPTIONS] [DIR]\n\n\
 OPTIONS:\n  \
   --cwd-file <PATH>            Write last active directory on quit\n  \
-  --list-bundled-plugins       List third-party Yazi plugins bundled with Glaza\n  \
+  --list-bundled-plugins       List third-party Yazi plugins bundled with Maozi\n  \
   --install-plugin <NAME|all>  Install a bundled plugin into Yazi config\n  \
   --install-plugins            Install all bundled plugins into Yazi config\n  \
   --no-keymap                  Do not add default binding to keymap.toml\n  \
@@ -133,7 +143,7 @@ fn main() -> eframe::Result<()> {
             let plugins = discover_bundled_plugins();
             if plugins.is_empty() {
                 println!(
-                    "No third-party plugins discovered (checked GLAZA_PLUGINS_DIR and third-party/yazi-plugins)."
+                    "No third-party plugins discovered (checked MAOZI_PLUGINS_DIR and third-party/yazi-plugins)."
                 );
             }
             for plug in &plugins {
@@ -189,7 +199,7 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1240.0, 780.0])
         .with_min_inner_size([720.0, 440.0])
-        .with_title("Glaza");
+        .with_title("Maozi");
     if cfg!(target_os = "macos") {
         viewport = viewport
             .with_fullsize_content_view(true)
@@ -206,8 +216,8 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "Glaza",
+        "Maozi",
         options,
-        Box::new(move |cc| Ok(Box::new(app::GlazaApp::new(cc, runtime, start_dir, cwd_file)))),
+        Box::new(move |cc| Ok(Box::new(app::MaoziApp::new(cc, runtime, start_dir, cwd_file)))),
     )
 }

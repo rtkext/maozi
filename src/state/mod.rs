@@ -3,8 +3,8 @@ pub mod pane;
 pub mod preview_cache;
 pub mod tasks;
 
-use glaza_preview::{FileMetadata, PreviewData, SearchResult};
-use glaza_yazi::{PluginBridgeOutput, Session, Snapshot};
+use maozi_preview::{FileMetadata, PreviewData, SearchResult};
+use maozi_yazi::{PluginBridgeOutput, Session, Snapshot};
 use std::time::Instant;
 
 pub(crate) use modal::{

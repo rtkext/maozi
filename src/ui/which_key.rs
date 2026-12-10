@@ -1,9 +1,9 @@
-use crate::{app::GlazaApp, ui::widgets::draw_pill};
+use crate::{app::MaoziApp, ui::widgets::draw_pill};
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Stroke, Vec2};
-use glaza_keymap::ActionId;
+use maozi_keymap::ActionId;
 
 /// Renders the multi-key chord completion popup ("which-key") when a key prefix is pending.
-pub(crate) fn draw_which_popup(app: &mut GlazaApp, ctx: &egui::Context) {
+pub(crate) fn draw_which_popup(app: &mut MaoziApp, ctx: &egui::Context) {
     if app.pending_keys.is_empty() || app.modal.is_some() {
         return;
     }
@@ -16,7 +16,7 @@ pub(crate) fn draw_which_popup(app: &mut GlazaApp, ctx: &egui::Context) {
     let mut clicked_action: Option<(Option<ActionId>, Option<Vec<String>>)> = None;
     let mut cancel = false;
 
-    egui::Area::new(egui::Id::unique("glaza_which_popup"))
+    egui::Area::new(egui::Id::unique("maozi_which_popup"))
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-14.0, -34.0))
         .show(ctx, |ui| {

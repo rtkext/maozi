@@ -1,9 +1,9 @@
 use eframe::egui::{self, Color32, FontFamily, FontId, Stroke};
-pub(crate) use glaza_quicklook::{
+pub(crate) use maozi_quicklook::{
     QuickLookPalette, QuickLookSyntaxPalette as UiSyntaxPalette,
     apply_monospace_font as try_apply_font, highlight_to_layout_job, to_color32,
 };
-use glaza_theme::{GlazaTheme, blend_color};
+use maozi_theme::{MaoziTheme, blend_color};
 
 #[derive(Debug, Clone)]
 pub(crate) struct UiTheme {
@@ -56,8 +56,8 @@ pub(crate) struct UiTheme {
     pub syntax: UiSyntaxPalette,
 }
 
-impl From<&GlazaTheme> for UiTheme {
-    fn from(t: &GlazaTheme) -> Self {
+impl From<&MaoziTheme> for UiTheme {
+    fn from(t: &MaoziTheme) -> Self {
         Self {
             name: t.name.clone(),
             is_light: t.is_light,
@@ -129,7 +129,7 @@ impl UiTheme {
     }
 }
 
-pub(crate) fn apply_to_egui(theme: &GlazaTheme, ctx: &egui::Context, reload_font: bool) {
+pub(crate) fn apply_to_egui(theme: &MaoziTheme, ctx: &egui::Context, reload_font: bool) {
     if reload_font && try_apply_font(ctx, theme.font_family.as_deref()).is_err() {
         let _ = try_apply_font(ctx, None);
     }

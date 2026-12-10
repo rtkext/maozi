@@ -7,7 +7,7 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Frame, Key, Layout, Margin, Pos2, RichText,
     ScrollArea, Sense, Stroke, Ui,
 };
-use glaza_preview::{SearchResult, search_files, yazi_smart_tokens_match};
+use maozi_preview::{SearchResult, search_files, yazi_smart_tokens_match};
 use std::path::PathBuf;
 
 fn terminal_input_box(

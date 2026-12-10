@@ -1,5 +1,5 @@
 use crate::{
-    app::GlazaApp,
+    app::MaoziApp,
     state::{HistoryOp, PreviewState},
     ui::{
         format::format_size,
@@ -10,14 +10,14 @@ use crate::{
 use eframe::egui::{
     self, Align, FontId, Layout, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Ui, Vec2,
 };
-use glaza_platform::{open_with_default, reveal_in_finder};
-use glaza_preview::{FileMetadata, PreviewData, format_hex_dump_text};
-use glaza_yazi::Entry;
+use maozi_platform::{open_with_default, reveal_in_finder};
+use maozi_preview::{FileMetadata, PreviewData, format_hex_dump_text};
+use maozi_yazi::Entry;
 use std::path::{Path, PathBuf};
 
 /// Renders the shared right-hand preview pane and optional bottom metadata section.
 pub(crate) fn draw_shared_preview(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     parent_ui: &mut Ui,
     rect: Rect,
     ctx: &egui::Context,
@@ -84,7 +84,7 @@ pub(crate) fn draw_shared_preview(
 }
 
 fn draw_preview_header(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     child_ui: &mut Ui,
     hdr_rect: Rect,
     entry: &Entry,
@@ -302,14 +302,14 @@ fn draw_preview_header(
     }
     if toggle_meta {
         app.preview.show_metadata = !app.preview.show_metadata;
-        app.glaza_config.ui.show_metadata = Some(app.preview.show_metadata);
-        app.glaza_config.save_config_toml();
+        app.maozi_config.ui.show_metadata = Some(app.preview.show_metadata);
+        app.maozi_config.save_config_toml();
         app.ensure_preview_metadata(entry, ctx);
     }
 }
 
 fn draw_preview_body(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     body_ui: &mut Ui,
     entry: &Entry,
     word_wrap: bool,
@@ -721,7 +721,7 @@ fn draw_preview_body(
 
 /// Renders the bottom file/folder metadata section in the preview pane.
 pub(crate) fn draw_metadata_section(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     parent_ui: &mut Ui,
     rect: Rect,
     entry: &Entry,
@@ -793,8 +793,8 @@ pub(crate) fn draw_metadata_section(
 
     if toggle_clicked {
         app.preview.show_metadata = !app.preview.show_metadata;
-        app.glaza_config.ui.show_metadata = Some(app.preview.show_metadata);
-        app.glaza_config.save_config_toml();
+        app.maozi_config.ui.show_metadata = Some(app.preview.show_metadata);
+        app.maozi_config.save_config_toml();
         app.ensure_preview_metadata(entry, inner_ui.ctx());
         return;
     }
@@ -1016,11 +1016,11 @@ fn draw_meta_subsection_divider(ui: &mut Ui, title: &str, t: &UiTheme) {
 #[cfg(test)]
 mod tests {
     use super::draw_metadata_section;
-    use crate::app::GlazaApp;
+    use crate::app::MaoziApp;
     use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
-    use glaza_preview::FileMetadata;
-    use glaza_yazi::Entry;
-    use glaza_yazi_config::{GlazaConfig, YaziConfig};
+    use maozi_preview::FileMetadata;
+    use maozi_yazi::Entry;
+    use maozi_yazi_config::{MaoziConfig, YaziConfig};
     use std::sync::Arc;
 
     #[test]
@@ -1032,12 +1032,12 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        let mut app = GlazaApp::from_loaded(
+        let mut app = MaoziApp::from_loaded(
             &ctx,
             runtime,
             None,
             YaziConfig::default(),
-            GlazaConfig::default(),
+            MaoziConfig::default(),
         );
         let entry = Entry {
             name: "photo.heic".to_owned(),
@@ -1075,7 +1075,7 @@ mod tests {
         assert!(app.preview.show_metadata);
 
         // Render expanded and click toggle header at top-left `(24, 12)` to collapse.
-        let run = |app: &mut GlazaApp, events: Vec<Event>| {
+        let run = |app: &mut MaoziApp, events: Vec<Event>| {
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 300.0))),
                 events,

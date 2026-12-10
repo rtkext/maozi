@@ -1,8 +1,8 @@
 use eframe::egui::Pos2;
-use glaza_keymap::ActionId;
-use glaza_preview::{FileMetadata, SearchResult};
-use glaza_yazi::Entry;
-use glaza_yazi_config::OpenerRule;
+use maozi_keymap::ActionId;
+use maozi_preview::{FileMetadata, SearchResult};
+use maozi_yazi::Entry;
+use maozi_yazi_config::OpenerRule;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

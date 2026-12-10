@@ -1,4 +1,4 @@
--- Native OS Trash deletion plugin for Yazi & Glaza (macOS /usr/bin/trash, Finder AppleScript, Linux gio/trash-put)
+-- Native OS Trash deletion plugin for Yazi & Maozi (macOS /usr/bin/trash, Finder AppleScript, Linux gio/trash-put)
 local M = {}
 
 local function valid_backend(v)
@@ -27,7 +27,7 @@ local collect_targets = ya.sync(function()
       end
     end
   end
-  return targets, had_selected, (glaza and glaza.is_gui == true) or false, _G.__glaza_native_trash_backend
+  return targets, had_selected, (maozi and maozi.is_gui == true) or false, _G.__maozi_native_trash_backend
 end)
 
 local finish_trash_ui = ya.sync(function(_, had_selected)
@@ -52,9 +52,9 @@ local function append_restore_log(paths)
   if not f then
     return
   end
-  _G.__glaza_trash_seq = (_G.__glaza_trash_seq or 0) + 1
+  _G.__maozi_trash_seq = (_G.__maozi_trash_seq or 0) + 1
   local ts = os.time()
-  local batch = string.format("%d-%d-%d", ts, _G.__glaza_trash_seq, math.random(1000, 9999))
+  local batch = string.format("%d-%d-%d", ts, _G.__maozi_trash_seq, math.random(1000, 9999))
   for _, p in ipairs(paths) do
     local clean = tostring(p):gsub("[\r\n\t]", "")
     if clean ~= "" then
@@ -83,11 +83,11 @@ local function parse_backend(job, setup_backend)
   if valid_backend(setup_backend) then
     return setup_backend
   end
-  local from_setup = _G.__glaza_native_trash_backend
+  local from_setup = _G.__maozi_native_trash_backend
   if valid_backend(from_setup) then
     return from_setup
   end
-  local from_env = os.getenv("GLAZA_NATIVE_TRASH_BACKEND")
+  local from_env = os.getenv("MAOZI_NATIVE_TRASH_BACKEND")
   if valid_backend(from_env) then
     return from_env
   end
@@ -95,8 +95,8 @@ local function parse_backend(job, setup_backend)
 end
 
 local push_gui_notice = ya.sync(function(_, title, content, level)
-  if glaza and glaza.is_gui and type(glaza.notify) == "function" then
-    glaza.notify(title, content, level or "info")
+  if maozi and maozi.is_gui and type(maozi.notify) == "function" then
+    maozi.notify(title, content, level or "info")
     return true
   end
   return false
@@ -201,7 +201,7 @@ end
 
 function M:setup(opts)
   if type(opts) == "table" and valid_backend(opts.backend) then
-    _G.__glaza_native_trash_backend = opts.backend
+    _G.__maozi_native_trash_backend = opts.backend
   end
 end
 

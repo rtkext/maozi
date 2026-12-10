@@ -1,4 +1,4 @@
-use glaza_yazi::{Entry, Snapshot};
+use maozi_yazi::{Entry, Snapshot};
 use std::{
     collections::VecDeque,
     sync::{
@@ -73,7 +73,7 @@ impl PaneState {
         snap.files
             .iter()
             .enumerate()
-            .filter(|(_, e)| q.is_empty() || glaza_preview::yazi_smart_matches(&e.name, q))
+            .filter(|(_, e)| q.is_empty() || maozi_preview::yazi_smart_matches(&e.name, q))
             .collect()
     }
 

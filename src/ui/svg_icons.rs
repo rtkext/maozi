@@ -1,7 +1,7 @@
 //! Lightweight inline SVG stroke icon renderer for toolbar and UI controls.
 
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Stroke, Vec2, epaint::PathShape};
-use glaza_yazi_config::ToolbarItemId;
+use maozi_yazi_config::ToolbarItemId;
 use std::sync::OnceLock;
 
 /// Minimalist 24×24 viewBox SVG icons matching clean line-art UI conventions.
@@ -537,7 +537,7 @@ fn sample_svg_arc(
 #[cfg(test)]
 mod tests {
     use super::SvgIcon;
-    use glaza_yazi_config::{TOOLBAR_ITEM_CATALOG, ToolbarItemId};
+    use maozi_yazi_config::{TOOLBAR_ITEM_CATALOG, ToolbarItemId};
 
     #[test]
     fn all_toolbar_svg_icons_parse_cleanly_within_viewbox() {

@@ -1,25 +1,25 @@
-use super::GlazaApp;
+use super::MaoziApp;
 use crate::state::{
     AppEvent, HistoryOp, ModalState, PreviewState, SplitMode, TaskStatus,
 };
 use eframe::egui;
-use glaza_platform::{
+use maozi_platform::{
     is_archive_path, list_applications_for_path, open_with_default, run_shell_command,
     toggle_quick_look,
 };
-use glaza_preview::PreviewData;
-use glaza_quicklook::{
+use maozi_preview::PreviewData;
+use maozi_quicklook::{
     QuickLookConfig, QuickLookEntry, QuickLookNav, QuickLookSession,
 };
-use glaza_yazi::{Action, Client, Entry, Snapshot, find_paste_conflicts};
-use glaza_yazi_config::expand_yazi_command;
+use maozi_yazi::{Action, Client, Entry, Snapshot, find_paste_conflicts};
+use maozi_yazi_config::expand_yazi_command;
 use std::{
     future::Future,
     path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering},
 };
 
-impl GlazaApp {
+impl MaoziApp {
     /// Run a serialized Yazi future on the Tokio runtime and send its resulting snapshot back.
     pub(crate) fn spawn_yazi<F>(
         &self,
@@ -688,7 +688,7 @@ impl GlazaApp {
                 (cur_pos + step) % len
             };
             let (orig_idx, entry) = &visible[v_idx];
-            if glaza_preview::yazi_smart_matches(&entry.name, q) {
+            if maozi_preview::yazi_smart_matches(&entry.name, q) {
                 let target = *orig_idx;
                 self.move_cursor_to(pane_id, target, ctx);
                 return;
@@ -721,7 +721,7 @@ impl GlazaApp {
             .snapshot
             .as_ref()
             .map(|s| s.cwd.clone())
-            .unwrap_or_else(glaza_platform::default_root_dir);
+            .unwrap_or_else(maozi_platform::default_root_dir);
         // If user configured a non-blocking [open] rule in yazi.toml, honor it; otherwise use OS default.
         let openers = self
             .yazi_config
@@ -800,7 +800,7 @@ impl GlazaApp {
             .snapshot
             .as_ref()
             .map(|s| s.cwd.clone())
-            .unwrap_or_else(glaza_platform::default_root_dir);
+            .unwrap_or_else(maozi_platform::default_root_dir);
         let expanded = expand_yazi_command(&raw_cmd, hovered.as_deref(), &selected, &cwd);
         let task_id = self
             .tasks
@@ -850,7 +850,7 @@ impl GlazaApp {
             .as_ref()
             .is_some_and(|s| s.pref.show_hidden);
         QuickLookConfig {
-            max_file_mb: self.glaza_config.ui.effective_quicklook_max_mb(),
+            max_file_mb: self.maozi_config.ui.effective_quicklook_max_mb(),
             show_hidden,
         }
     }
@@ -893,7 +893,7 @@ impl GlazaApp {
         None
     }
 
-    /// Toggle Glaza's standalone Quick Look viewport for the active pane's hovered entry.
+    /// Toggle Maozi's standalone Quick Look viewport for the active pane's hovered entry.
     pub(crate) fn trigger_quick_look(&mut self, ctx: &egui::Context) {
         if let Some(ql) = &mut self.quicklook {
             if ql.request_close() {

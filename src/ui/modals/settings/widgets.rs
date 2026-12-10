@@ -26,7 +26,7 @@ pub(super) fn tui_key_label(ui: &mut Ui, key: &str, overridden: bool, t: &UiThem
     );
     draw_pill(
         ui,
-        if overridden { "glaza" } else { "yazi" },
+        if overridden { "maozi" } else { "yazi" },
         t.elevated_bg,
         if overridden { t.amber } else { t.text_muted },
     );

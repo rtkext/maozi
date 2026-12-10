@@ -15,7 +15,7 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, Frame, Layout, Margin, Pos2, RichText, ScrollArea, Sense,
     Stroke, Ui, Vec2,
 };
-use glaza_keymap::ActionId;
+use maozi_keymap::ActionId;
 
 /// Renders the terminal-styled configuration modal (`Cmd+,` / `F1` / gear button).
 #[expect(clippy::too_many_arguments)]
@@ -83,14 +83,14 @@ fn draw_terminal_titlebar(mc: &mut ModalCtx<'_>, ui: &mut Ui, total_w: f32, t: &
 
                 draw_pill(ui, ">_", t.elevated_bg, t.accent);
                 ui.label(
-                    RichText::new("glaza config")
+                    RichText::new("maozi config")
                         .monospace()
                         .size(12.0)
                         .strong()
                         .color(t.text_bright),
                 );
                 ui.label(
-                    RichText::new("~/.config/yazi + ~/.config/glaza")
+                    RichText::new("~/.config/yazi + ~/.config/maozi")
                         .monospace()
                         .size(11.0)
                         .color(t.text_muted),
@@ -140,11 +140,11 @@ fn draw_terminal_titlebar(mc: &mut ModalCtx<'_>, ui: &mut Ui, total_w: f32, t: &
                             .stroke(Stroke::new(1.0, t.border))
                             .corner_radius(CornerRadius::same(4)),
                         )
-                        .on_hover_text("Reload ~/.config/yazi and ~/.config/glaza from disk")
+                        .on_hover_text("Reload ~/.config/yazi and ~/.config/maozi from disk")
                         .clicked()
                     {
                         mc.app.reload_all_configs(mc.ctx);
-                        mc.app.show_toast("Reloaded Yazi + Glaza configs", false);
+                        mc.app.show_toast("Reloaded Yazi + Maozi configs", false);
                     }
                 });
             });
@@ -179,7 +179,7 @@ fn draw_sidebar_rail(
                 ui.spacing_mut().item_spacing.y = 4.0;
 
                 ui.label(
-                    RichText::new("$ glaza config")
+                    RichText::new("$ maozi config")
                         .monospace()
                         .size(11.5)
                         .strong()
@@ -193,7 +193,7 @@ fn draw_sidebar_rail(
                     (SettingsTab::Toolbar, "3", "Toolbar", "items & SVG icons"),
                     (SettingsTab::Keybindings, "4", "Keybindings", "keymap.toml"),
                     (SettingsTab::Plugins, "5", "Plugins", "init.lua / .yazi"),
-                    (SettingsTab::ConfigFiles, "6", "Config Files", "yazi + glaza"),
+                    (SettingsTab::ConfigFiles, "6", "Config Files", "yazi + maozi"),
                 ];
 
                 for (item_tab, num, title, sub) in items {
@@ -264,7 +264,7 @@ fn draw_sidebar_rail(
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.label(
-                        RichText::new("2  ~/.config/glaza")
+                        RichText::new("2  ~/.config/maozi")
                             .monospace()
                             .size(10.5)
                             .color(t.amber),
@@ -388,7 +388,7 @@ fn draw_terminal_statusline(ui: &mut Ui, total_w: f32, t: &UiTheme) {
                 draw_pill(ui, "CONFIG", t.mode_normal_bg, t.mode_normal_fg);
                 ui.label(
                     RichText::new(format!(
-                        "Active: {}  ·  Base: ~/.config/yazi  ·  Overlay: ~/.config/glaza",
+                        "Active: {}  ·  Base: ~/.config/yazi  ·  Overlay: ~/.config/maozi",
                         t.name
                     ))
                     .monospace()
@@ -419,13 +419,13 @@ fn draw_terminal_statusline(ui: &mut Ui, total_w: f32, t: &UiTheme) {
 mod tests {
     use super::config_files::apply_config_editor_save;
     use crate::{
-        app::GlazaApp,
+        app::MaoziApp,
         state::{ConfigEditorState, CustomRuleDraft, ModalState, SettingsTab},
         ui::modals::draw_modals,
     };
     use eframe::egui::{self, Event, Key, Modifiers, RawInput, Rect, Vec2};
-    use glaza_keymap::ActionId;
-    use glaza_yazi_config::{GlazaConfig, YaziConfig};
+    use maozi_keymap::ActionId;
+    use maozi_yazi_config::{MaoziConfig, YaziConfig};
     use std::{fs, path::PathBuf, sync::Arc};
 
     struct TestDir(PathBuf);
@@ -434,7 +434,7 @@ mod tests {
             static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "glaza-settings-{tag}-{}-{n}",
+                "maozi-settings-{tag}-{}-{n}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&path);
@@ -454,12 +454,12 @@ mod tests {
     fn isolated_test_app(
         ctx: &egui::Context,
         yazi_toml: &str,
-    ) -> (TestDir, PathBuf, PathBuf, GlazaApp) {
+    ) -> (TestDir, PathBuf, PathBuf, MaoziApp) {
         let root = TestDir::new("ui");
         let yazi_dir = root.path().join("yazi");
-        let glaza_dir = root.path().join("glaza");
+        let maozi_dir = root.path().join("maozi");
         fs::create_dir_all(&yazi_dir).unwrap();
-        fs::create_dir_all(&glaza_dir).unwrap();
+        fs::create_dir_all(&maozi_dir).unwrap();
         fs::write(yazi_dir.join("yazi.toml"), yazi_toml).unwrap();
 
         let runtime = Arc::new(
@@ -469,12 +469,12 @@ mod tests {
                 .unwrap(),
         );
         let yazi_cfg = YaziConfig::load_from_dir(&yazi_dir);
-        let glaza_cfg = GlazaConfig::load_from_dir(&glaza_dir);
-        let app = GlazaApp::from_loaded(ctx, runtime, None, yazi_cfg, glaza_cfg);
-        (root, yazi_dir, glaza_dir, app)
+        let maozi_cfg = MaoziConfig::load_from_dir(&maozi_dir);
+        let app = MaoziApp::from_loaded(ctx, runtime, None, yazi_cfg, maozi_cfg);
+        (root, yazi_dir, maozi_dir, app)
     }
 
-    fn run_ui_frame(app: &mut GlazaApp, ctx: &egui::Context, events: Vec<Event>) {
+    fn run_ui_frame(app: &mut MaoziApp, ctx: &egui::Context, events: Vec<Event>) {
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1280.0, 820.0))),
             events,
@@ -487,9 +487,9 @@ mod tests {
     }
 
     #[test]
-    fn settings_ui_renders_all_tabs_and_captures_quick_look_key_to_glaza_keymap() {
+    fn settings_ui_renders_all_tabs_and_captures_quick_look_key_to_maozi_keymap() {
         let ctx = egui::Context::default();
-        let (_root, _yazi_dir, glaza_dir, mut app) = isolated_test_app(&ctx, "[mgr]\nshow_hidden = false\n");
+        let (_root, _yazi_dir, maozi_dir, mut app) = isolated_test_app(&ctx, "[mgr]\nshow_hidden = false\n");
 
         // Render every Settings tab in real egui frames without panics.
         for tab in [
@@ -514,7 +514,7 @@ mod tests {
             assert!(matches!(app.modal, Some(ModalState::Settings { .. })));
         }
 
-        // Open Keybindings capture for ActionId::QuickLook and press Space -> persists `glaza:quick_look`.
+        // Open Keybindings capture for ActionId::QuickLook and press Space -> persists `maozi:quick_look`.
         app.keymap.remove_binding(ActionId::SelectToggle, "Space");
         app.modal = Some(ModalState::Settings {
             tab: SettingsTab::Keybindings,
@@ -550,8 +550,8 @@ mod tests {
             }],
         );
 
-        let keymap_on_disk = fs::read_to_string(glaza_dir.join("keymap.toml")).unwrap();
-        assert!(keymap_on_disk.contains("glaza:quick_look"));
+        let keymap_on_disk = fs::read_to_string(maozi_dir.join("keymap.toml")).unwrap();
+        assert!(keymap_on_disk.contains("maozi:quick_look"));
         assert!(!keymap_on_disk.contains("qlmanage"));
         assert_eq!(
             app.keymap.match_step(&["Space".into()]).action,
@@ -560,10 +560,10 @@ mod tests {
     }
 
     #[test]
-    fn settings_config_changes_and_editor_saves_reflect_in_yazi_and_glaza_files() {
+    fn settings_config_changes_and_editor_saves_reflect_in_yazi_and_maozi_files() {
         let ctx = egui::Context::default();
         let initial_yazi = "# User Yazi comment\n[mgr]\nshow_hidden = false\nsort_by = \"natural\"\n";
-        let (_root, yazi_dir, glaza_dir, mut app) = isolated_test_app(&ctx, initial_yazi);
+        let (_root, yazi_dir, maozi_dir, mut app) = isolated_test_app(&ctx, initial_yazi);
 
         // 1. Direct write to yazi.toml preserves user comments and reloads effective config.
         app.apply_yazi_toml_key_live("mgr", "show_hidden", "true", &ctx);
@@ -571,30 +571,30 @@ mod tests {
         assert!(yazi_after.contains("# User Yazi comment"));
         assert!(yazi_after.contains("show_hidden = true"));
         assert!(app.yazi_config.mgr.show_hidden);
-        assert!(!glaza_dir.join("config.toml").exists());
+        assert!(!maozi_dir.join("config.toml").exists());
 
-        // 2. Writing to Glaza overlay leaves yazi.toml untouched and persists ~/.config/glaza/config.toml.
-        app.glaza_config.mgr.sort_by = Some("mtime".to_owned());
-        app.glaza_config.plugins.disabled.push("git".to_owned());
-        app.glaza_config.ui.quicklook_max_mb = Some(128);
-        app.glaza_config.ui.terminal_app = Some("Ghostty".to_owned());
+        // 2. Writing to Maozi overlay leaves yazi.toml untouched and persists ~/.config/maozi/config.toml.
+        app.maozi_config.mgr.sort_by = Some("mtime".to_owned());
+        app.maozi_config.plugins.disabled.push("git".to_owned());
+        app.maozi_config.ui.quicklook_max_mb = Some(128);
+        app.maozi_config.ui.terminal_app = Some("Ghostty".to_owned());
         app.apply_mgr_overlay_live(&ctx);
-        let glaza_cfg_on_disk = fs::read_to_string(glaza_dir.join("config.toml")).unwrap();
-        assert!(glaza_cfg_on_disk.contains("sort_by = \"mtime\""));
-        assert!(glaza_cfg_on_disk.contains("\"git\""));
-        assert!(glaza_cfg_on_disk.contains("quicklook_max_mb = 128"));
-        assert!(glaza_cfg_on_disk.contains("terminal_app = \"Ghostty\""));
+        let maozi_cfg_on_disk = fs::read_to_string(maozi_dir.join("config.toml")).unwrap();
+        assert!(maozi_cfg_on_disk.contains("sort_by = \"mtime\""));
+        assert!(maozi_cfg_on_disk.contains("\"git\""));
+        assert!(maozi_cfg_on_disk.contains("quicklook_max_mb = 128"));
+        assert!(maozi_cfg_on_disk.contains("terminal_app = \"Ghostty\""));
         assert_eq!(app.yazi_config.mgr.sort_by, "mtime");
         assert!(!app.yazi_config.is_plugin_enabled("git"));
-        let reloaded_cfg = GlazaConfig::load_from_dir(&glaza_dir);
+        let reloaded_cfg = MaoziConfig::load_from_dir(&maozi_dir);
         assert_eq!(reloaded_cfg.ui.effective_quicklook_max_mb(), 128);
         assert_eq!(reloaded_cfg.ui.effective_terminal_app(), "Ghostty");
         assert!(!fs::read_to_string(yazi_dir.join("yazi.toml")).unwrap().contains("mtime"));
 
         // 3. Inline ConfigEditor validation rejects broken TOML without touching disk, then saves valid custom qlmanage rule.
-        let keymap_path = glaza_dir.join("keymap.toml");
+        let keymap_path = maozi_dir.join("keymap.toml");
         let mut ed = ConfigEditorState {
-            title: "Glaza keymap.toml".to_owned(),
+            title: "Maozi keymap.toml".to_owned(),
             path: Some(keymap_path.clone()),
             content: "[[mgr.prepend_keymap]\nbroken = [".to_owned(),
             original: String::new(),
@@ -619,7 +619,7 @@ mod tests {
     #[test]
     fn settings_font_selector_validates_input_and_preserves_multiword_draft() {
         let ctx = egui::Context::default();
-        let (_root, _yazi_dir, glaza_dir, mut app) = isolated_test_app(&ctx, "");
+        let (_root, _yazi_dir, maozi_dir, mut app) = isolated_test_app(&ctx, "");
 
         // Opening Appearance tab preserves spaces in `font_draft` across frames (multi-word font typing).
         app.modal = Some(ModalState::Settings {
@@ -635,27 +635,27 @@ mod tests {
         app.font_draft = "JetBrains ".to_owned();
         run_ui_frame(&mut app, &ctx, Vec::new());
         assert_eq!(app.font_draft, "JetBrains ");
-        assert_eq!(app.glaza_config.ui.font_family, None);
+        assert_eq!(app.maozi_config.ui.font_family, None);
 
         // Invalid font input must fail validation, populate `font_error`, and never persist to config.toml.
         let bad = app.apply_validated_font("NoSuchFontFamilyXYZ999", &ctx);
         assert!(bad.is_err());
         assert!(app.font_error.is_some());
-        assert_eq!(app.glaza_config.ui.font_family, None);
-        assert!(!glaza_dir.join("config.toml").exists());
+        assert_eq!(app.maozi_config.ui.font_family, None);
+        assert!(!maozi_dir.join("config.toml").exists());
 
         // Real system font validates, renders through egui cleanly, clears `font_error`, and persists.
         if cfg!(target_os = "macos") {
             assert!(app.apply_validated_font("Menlo", &ctx).is_ok());
             assert_eq!(app.font_error, None);
-            assert_eq!(app.glaza_config.ui.font_family.as_deref(), Some("Menlo"));
-            let reloaded = GlazaConfig::load_from_dir(&glaza_dir);
+            assert_eq!(app.maozi_config.ui.font_family.as_deref(), Some("Menlo"));
+            let reloaded = MaoziConfig::load_from_dir(&maozi_dir);
             assert_eq!(reloaded.ui.font_family.as_deref(), Some("Menlo"));
             run_ui_frame(&mut app, &ctx, Vec::new());
 
             // Empty string / Default resets back cleanly.
             assert!(app.apply_validated_font("", &ctx).is_ok());
-            assert_eq!(app.glaza_config.ui.font_family, None);
+            assert_eq!(app.maozi_config.ui.font_family, None);
             assert_eq!(app.font_draft, "");
             run_ui_frame(&mut app, &ctx, Vec::new());
         }
@@ -663,9 +663,9 @@ mod tests {
 
     #[test]
     fn toolbar_renders_all_styles_and_custom_item_layouts() {
-        use glaza_yazi_config::{TOOLBAR_ITEM_CATALOG, ToolbarConfig, ToolbarStyle, compact_icon_preset};
+        use maozi_yazi_config::{TOOLBAR_ITEM_CATALOG, ToolbarConfig, ToolbarStyle, compact_icon_preset};
         let ctx = egui::Context::default();
-        let (_root, _yazi_dir, glaza_dir, mut app) = isolated_test_app(&ctx, "");
+        let (_root, _yazi_dir, maozi_dir, mut app) = isolated_test_app(&ctx, "");
 
         let configs = [
             ToolbarConfig::default(),
@@ -677,16 +677,16 @@ mod tests {
             ToolbarConfig {
                 style: ToolbarStyle::IconsOnly,
                 items: vec![
-                    glaza_yazi_config::ToolbarItemId::Create,
-                    glaza_yazi_config::ToolbarItemId::Spacer,
-                    glaza_yazi_config::ToolbarItemId::Settings,
+                    maozi_yazi_config::ToolbarItemId::Create,
+                    maozi_yazi_config::ToolbarItemId::Spacer,
+                    maozi_yazi_config::ToolbarItemId::Settings,
                 ],
             },
         ];
 
         for cfg in configs {
-            app.glaza_config.toolbar = cfg.clone();
-            app.glaza_config.save_config_toml();
+            app.maozi_config.toolbar = cfg.clone();
+            app.maozi_config.save_config_toml();
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1400.0, 900.0))),
                 ..Default::default()
@@ -697,7 +697,7 @@ mod tests {
             out.textures_delta.clear();
         }
 
-        let persisted = GlazaConfig::load_from_dir(&glaza_dir);
+        let persisted = MaoziConfig::load_from_dir(&maozi_dir);
         assert_eq!(persisted.toolbar.style, ToolbarStyle::IconsOnly);
         assert_eq!(persisted.toolbar.items.len(), 3);
     }

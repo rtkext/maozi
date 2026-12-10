@@ -1,7 +1,7 @@
 //! Configurable navigation & action toolbar with lightweight vector SVG icons.
 
 use crate::{
-    app::GlazaApp,
+    app::MaoziApp,
     state::{HistoryOp, ModalState, SplitMode},
     ui::{
         format::build_breadcrumbs,
@@ -13,9 +13,9 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Frame, Key, Layout, Margin, Pos2, Rect, RichText,
     ScrollArea, Sense, Stroke, Ui, Vec2,
 };
-use glaza_keymap::ActionId;
-use glaza_yazi::Action;
-use glaza_yazi_config::{ToolbarItemId, ToolbarStyle};
+use maozi_keymap::ActionId;
+use maozi_yazi::Action;
+use maozi_yazi_config::{ToolbarItemId, ToolbarStyle};
 
 struct ToolbarSnap {
     can_back: bool,
@@ -37,7 +37,7 @@ struct ToolbarSnap {
 }
 
 impl ToolbarSnap {
-    fn capture(app: &GlazaApp) -> Self {
+    fn capture(app: &MaoziApp) -> Self {
         let pane = app.workspace.active_pane();
         let snap = pane.snapshot.as_ref();
         Self {
@@ -66,12 +66,12 @@ impl ToolbarSnap {
 }
 
 /// Renders the user-configured navigation toolbar with vector SVG icons, breadcrumbs, and controls.
-pub(crate) fn draw_toolbar(app: &mut GlazaApp, ui: &mut Ui) {
+pub(crate) fn draw_toolbar(app: &mut MaoziApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let t = app.ui_theme.clone();
     let snap = ToolbarSnap::capture(app);
-    let style = app.glaza_config.toolbar.style;
-    let items = app.glaza_config.toolbar.items.clone();
+    let style = app.maozi_config.toolbar.style;
+    let items = app.maozi_config.toolbar.items.clone();
     let flex_idx = items.iter().position(|id| id.is_flexible());
 
     egui::Panel::top("toolbar")
@@ -108,7 +108,7 @@ pub(crate) fn draw_toolbar(app: &mut GlazaApp, ui: &mut Ui) {
 }
 
 fn draw_flexible_item(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     ui: &mut Ui,
     t: &UiTheme,
     ctx: &egui::Context,
@@ -127,7 +127,7 @@ fn draw_flexible_item(
 }
 
 fn draw_toolbar_item(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     ui: &mut Ui,
     t: &UiTheme,
     ctx: &egui::Context,
@@ -332,7 +332,7 @@ fn toolbar_icon_btn(
 }
 
 fn draw_sort_combo(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     ui: &mut Ui,
     t: &UiTheme,
     ctx: &egui::Context,
@@ -404,7 +404,7 @@ fn draw_sort_combo(
 }
 
 fn draw_linemode_combo(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     ui: &mut Ui,
     t: &UiTheme,
     ctx: &egui::Context,
@@ -463,7 +463,7 @@ fn draw_linemode_combo(
 }
 
 fn draw_filter_box(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     ui: &mut Ui,
     t: &UiTheme,
     ctx: &egui::Context,
@@ -528,7 +528,7 @@ fn draw_filter_box(
 }
 
 fn draw_path_area(
-    app: &mut GlazaApp,
+    app: &mut MaoziApp,
     ui: &mut Ui,
     t: &UiTheme,
     ctx: &egui::Context,

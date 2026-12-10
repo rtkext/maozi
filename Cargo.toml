@@ -1,29 +1,29 @@
 [workspace]
 members = [
     ".",
-    "crates/glaza-platform",
-    "crates/glaza-yazi-config",
-    "crates/glaza-yazi",
-    "crates/glaza-keymap",
-    "crates/glaza-preview",
-    "crates/glaza-theme",
-    "crates/glaza-quicklook",
+    "crates/maozi-platform",
+    "crates/maozi-yazi-config",
+    "crates/maozi-yazi",
+    "crates/maozi-keymap",
+    "crates/maozi-preview",
+    "crates/maozi-theme",
+    "crates/maozi-quicklook",
 ]
 resolver = "3"
 
 [package]
-name = "glaza"
+name = "maozi"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-glaza-keymap = { path = "crates/glaza-keymap" }
-glaza-platform = { path = "crates/glaza-platform" }
-glaza-preview = { path = "crates/glaza-preview" }
-glaza-quicklook = { path = "crates/glaza-quicklook", default-features = false }
-glaza-theme = { path = "crates/glaza-theme" }
-glaza-yazi = { path = "crates/glaza-yazi" }
-glaza-yazi-config = { path = "crates/glaza-yazi-config" }
+maozi-keymap = { path = "crates/maozi-keymap" }
+maozi-platform = { path = "crates/maozi-platform" }
+maozi-preview = { path = "crates/maozi-preview" }
+maozi-quicklook = { path = "crates/maozi-quicklook", default-features = false }
+maozi-theme = { path = "crates/maozi-theme" }
+maozi-yazi = { path = "crates/maozi-yazi" }
+maozi-yazi-config = { path = "crates/maozi-yazi-config" }
 
 anyhow = "1"
 eframe = "0.38"

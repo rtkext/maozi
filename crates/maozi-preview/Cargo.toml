@@ -1,0 +1,13 @@
+[package]
+name = "maozi-preview"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+maozi-platform = { path = "../maozi-platform" }
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+tokio = { version = "1", features = ["macros", "process", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3"

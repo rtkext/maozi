@@ -1372,100 +1372,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glaza"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "eframe",
- "egui",
- "glaza-keymap",
- "glaza-platform",
- "glaza-preview",
- "glaza-quicklook",
- "glaza-theme",
- "glaza-yazi",
- "glaza-yazi-config",
- "image",
- "tokio",
-]
-
-[[package]]
-name = "glaza-keymap"
-version = "0.1.0"
-dependencies = [
- "glaza-yazi-config",
- "serde",
-]
-
-[[package]]
-name = "glaza-platform"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "cpal",
- "flate2",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "glaza-preview"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "glaza-platform",
- "image",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "glaza-quicklook"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "egui",
- "glaza-platform",
- "glaza-preview",
- "glaza-theme",
- "tokio",
-]
-
-[[package]]
-name = "glaza-theme"
-version = "0.1.0"
-dependencies = [
- "glaza-yazi-config",
- "serde",
- "tempfile",
- "toml",
-]
-
-[[package]]
-name = "glaza-yazi"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "glaza-platform",
- "glaza-yazi-config",
- "portable-pty",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "glaza-yazi-config"
-version = "0.1.0"
-dependencies = [
- "glaza-platform",
- "serde",
- "tempfile",
- "toml",
-]
-
-[[package]]
 name = "glifo"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2005,6 +1911,100 @@ name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
+name = "maozi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "eframe",
+ "egui",
+ "image",
+ "maozi-keymap",
+ "maozi-platform",
+ "maozi-preview",
+ "maozi-quicklook",
+ "maozi-theme",
+ "maozi-yazi",
+ "maozi-yazi-config",
+ "tokio",
+]
+
+[[package]]
+name = "maozi-keymap"
+version = "0.1.0"
+dependencies = [
+ "maozi-yazi-config",
+ "serde",
+]
+
+[[package]]
+name = "maozi-platform"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "flate2",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "maozi-preview"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "maozi-platform",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "maozi-quicklook"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "maozi-platform",
+ "maozi-preview",
+ "maozi-theme",
+ "tokio",
+]
+
+[[package]]
+name = "maozi-theme"
+version = "0.1.0"
+dependencies = [
+ "maozi-yazi-config",
+ "serde",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "maozi-yazi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "maozi-platform",
+ "maozi-yazi-config",
+ "portable-pty",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "maozi-yazi-config"
+version = "0.1.0"
+dependencies = [
+ "maozi-platform",
+ "serde",
+ "tempfile",
+ "toml",
+]
 
 [[package]]
 name = "memchr"

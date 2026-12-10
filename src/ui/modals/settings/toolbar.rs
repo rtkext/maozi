@@ -4,7 +4,7 @@ use crate::ui::{
     theme_bridge::UiTheme,
 };
 use eframe::egui::{self, Align, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
-use glaza_yazi_config::{
+use maozi_yazi_config::{
     TOOLBAR_ITEM_CATALOG, ToolbarConfig, ToolbarItemId, ToolbarStyle, compact_icon_preset,
 };
 
@@ -33,7 +33,7 @@ pub(super) fn draw_toolbar_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme) 
             ToolbarStyle::IconsOnly,
             ToolbarStyle::TextOnly,
         ] {
-            let active = mc.app.glaza_config.toolbar.style == candidate;
+            let active = mc.app.maozi_config.toolbar.style == candidate;
             let btn = egui::Button::new(
                 RichText::new(candidate.label())
                     .monospace()
@@ -44,7 +44,7 @@ pub(super) fn draw_toolbar_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme) 
             .stroke(Stroke::new(1.0, if active { t.accent } else { t.border }))
             .corner_radius(CornerRadius::same(4));
             if ui.add(btn).clicked() && !active {
-                mc.app.glaza_config.toolbar.style = candidate;
+                mc.app.maozi_config.toolbar.style = candidate;
                 changed = true;
             }
         }
@@ -60,10 +60,10 @@ pub(super) fn draw_toolbar_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme) 
         );
         if ui
             .small_button("Reset Default")
-            .on_hover_text("Restore default Glaza toolbar layout and remove [toolbar] override")
+            .on_hover_text("Restore default Maozi toolbar layout and remove [toolbar] override")
             .clicked()
         {
-            mc.app.glaza_config.toolbar = ToolbarConfig::default();
+            mc.app.maozi_config.toolbar = ToolbarConfig::default();
             changed = true;
         }
         if ui
@@ -71,7 +71,7 @@ pub(super) fn draw_toolbar_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme) 
             .on_hover_text("Icons-only toolbar with file ops, Quick Look, Split & Preview")
             .clicked()
         {
-            mc.app.glaza_config.toolbar = compact_icon_preset();
+            mc.app.maozi_config.toolbar = compact_icon_preset();
             changed = true;
         }
     });
@@ -87,7 +87,7 @@ pub(super) fn draw_toolbar_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme) 
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-                for &id in &mc.app.glaza_config.toolbar.items {
+                for &id in &mc.app.maozi_config.toolbar.items {
                     if id == ToolbarItemId::Separator {
                         ui.label(RichText::new("|").monospace().size(12.0).color(t.border_strong));
                         continue;
@@ -117,13 +117,13 @@ pub(super) fn draw_toolbar_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme) 
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 if let Some(svg) = SvgIcon::for_toolbar_item(id)
-                                    && mc.app.glaza_config.toolbar.style != ToolbarStyle::TextOnly
+                                    && mc.app.maozi_config.toolbar.style != ToolbarStyle::TextOnly
                                 {
                                     let (r, _) =
                                         ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
                                     paint_svg_icon(ui.painter(), svg, r, t.text, 1.35);
                                 }
-                                if mc.app.glaza_config.toolbar.style != ToolbarStyle::IconsOnly
+                                if mc.app.maozi_config.toolbar.style != ToolbarStyle::IconsOnly
                                     || SvgIcon::for_toolbar_item(id).is_none()
                                 {
                                     ui.label(
@@ -144,9 +144,9 @@ pub(super) fn draw_toolbar_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme) 
 
     let mut swap_pair: Option<(usize, usize)> = None;
     let mut remove_idx: Option<usize> = None;
-    let len = mc.app.glaza_config.toolbar.items.len();
+    let len = mc.app.maozi_config.toolbar.items.len();
 
-    for (idx, &item) in mc.app.glaza_config.toolbar.items.iter().enumerate() {
+    for (idx, &item) in mc.app.maozi_config.toolbar.items.iter().enumerate() {
         let def = item.def();
         Frame::new()
             .fill(t.panel_bg)
@@ -205,17 +205,17 @@ pub(super) fn draw_toolbar_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme) 
     }
 
     if let Some((a, b)) = swap_pair {
-        mc.app.glaza_config.toolbar.items.swap(a, b);
+        mc.app.maozi_config.toolbar.items.swap(a, b);
         changed = true;
     } else if let Some(idx) = remove_idx {
-        mc.app.glaza_config.toolbar.items.remove(idx);
+        mc.app.maozi_config.toolbar.items.remove(idx);
         changed = true;
     }
 
     ui.add_space(10.0);
     tui_section_header(ui, "Add Toolbar Elements", t);
 
-    let active_items = &mc.app.glaza_config.toolbar.items;
+    let active_items = &mc.app.maozi_config.toolbar.items;
     let mut add_item: Option<ToolbarItemId> = None;
 
     for category in [
@@ -279,14 +279,14 @@ pub(super) fn draw_toolbar_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiTheme) 
 
     if let Some(id) = add_item {
         if id.is_flexible() {
-            mc.app.glaza_config.toolbar.items.insert(0, id);
+            mc.app.maozi_config.toolbar.items.insert(0, id);
         } else {
-            mc.app.glaza_config.toolbar.items.push(id);
+            mc.app.maozi_config.toolbar.items.push(id);
         }
         changed = true;
     }
 
     if changed {
-        mc.app.glaza_config.save_config_toml();
+        mc.app.maozi_config.save_config_toml();
     }
 }

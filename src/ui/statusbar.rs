@@ -1,5 +1,5 @@
 use crate::{
-    app::GlazaApp,
+    app::MaoziApp,
     state::SplitMode,
     ui::{
         format::{format_size, format_time},
@@ -9,7 +9,7 @@ use crate::{
 use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Stroke, Ui};
 
 /// Renders the bottom status bar with mode pill, hovered entry info, selection/yank badges, toast, and cursor position.
-pub(crate) fn draw_statusbar(app: &GlazaApp, ui: &mut Ui) {
+pub(crate) fn draw_statusbar(app: &MaoziApp, ui: &mut Ui) {
     let t = &app.ui_theme;
     egui::Panel::bottom("statusbar")
         .frame(

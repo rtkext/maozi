@@ -4,15 +4,15 @@ mod open_shell;
 mod search;
 mod settings;
 
-use crate::{app::GlazaApp, state::ModalState, ui::theme_bridge::UiTheme, ui::widgets::draw_pill};
+use crate::{app::MaoziApp, state::ModalState, ui::theme_bridge::UiTheme, ui::widgets::draw_pill};
 use eframe::egui::{
     self, Align, CornerRadius, Frame, Layout, Margin, Pos2, RichText, Stroke, Ui, Vec2,
 };
-use glaza_yazi::Entry;
+use maozi_yazi::Entry;
 
 /// Shared modal rendering context passed to modal section handlers.
 pub(super) struct ModalCtx<'a> {
-    pub app: &'a mut GlazaApp,
+    pub app: &'a mut MaoziApp,
     pub ctx: &'a egui::Context,
     pub theme: &'a UiTheme,
     pub pane_id: usize,
@@ -21,7 +21,7 @@ pub(super) struct ModalCtx<'a> {
 }
 
 /// Renders the currently active modal dialog window, if any.
-pub(crate) fn draw_modals(app: &mut GlazaApp, ctx: &egui::Context) {
+pub(crate) fn draw_modals(app: &mut MaoziApp, ctx: &egui::Context) {
     let Some(mut modal) = app.modal.take() else {
         return;
     };
@@ -445,7 +445,7 @@ fn modal_title(modal: &ModalState) -> String {
         ModalState::Spot(inner) => format!("Spot — {}", inner.entry.name),
         ModalState::Tasks => "Background Tasks (w)".to_owned(),
         ModalState::Search { .. } => "Deep Search".to_owned(),
-        ModalState::Settings { .. } => "glaza config".to_owned(),
+        ModalState::Settings { .. } => "maozi config".to_owned(),
     }
 }
 
@@ -484,30 +484,30 @@ fn modal_default_width(modal: &ModalState) -> f32 {
 mod tests {
     use super::draw_modals;
     use crate::{
-        app::GlazaApp,
+        app::MaoziApp,
         state::{CustomRuleDraft, ModalState, SettingsTab},
     };
     use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
-    use glaza_yazi_config::{GlazaConfig, YaziConfig};
+    use maozi_yazi_config::{MaoziConfig, YaziConfig};
     use std::sync::Arc;
 
-    fn test_app(ctx: &egui::Context) -> GlazaApp {
+    fn test_app(ctx: &egui::Context) -> MaoziApp {
         let runtime = Arc::new(
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .unwrap(),
         );
-        GlazaApp::from_loaded(
+        MaoziApp::from_loaded(
             ctx,
             runtime,
             None,
             YaziConfig::default(),
-            GlazaConfig::default(),
+            MaoziConfig::default(),
         )
     }
 
-    fn run_frame(app: &mut GlazaApp, ctx: &egui::Context, events: Vec<Event>) {
+    fn run_frame(app: &mut MaoziApp, ctx: &egui::Context, events: Vec<Event>) {
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 900.0))),
             events,
@@ -526,7 +526,7 @@ mod tests {
         })
     }
 
-    fn drag_header(app: &mut GlazaApp, ctx: &egui::Context, id: &str, dx: f32, dy: f32) -> (Pos2, Pos2) {
+    fn drag_header(app: &mut MaoziApp, ctx: &egui::Context, id: &str, dx: f32, dy: f32) -> (Pos2, Pos2) {
         let initial = window_rect(ctx, id);
         let grab = Pos2::new(initial.center().x, initial.top() + 14.0);
         let target = Pos2::new(grab.x + dx, grab.y + dy);

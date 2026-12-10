@@ -129,7 +129,7 @@ pub(super) fn draw_appearance_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiThem
         tui_key_label(
             ui,
             "ui.font_family",
-            mc.app.glaza_config.ui.font_family.is_some(),
+            mc.app.maozi_config.ui.font_family.is_some(),
             t,
         );
         let resp = ui.add(
@@ -149,7 +149,7 @@ pub(super) fn draw_appearance_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiThem
             .show_ui(ui, |ui| {
                 let active_lower = mc
                     .app
-                    .glaza_config
+                    .maozi_config
                     .ui
                     .font_family
                     .as_deref()
@@ -171,7 +171,7 @@ pub(super) fn draw_appearance_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiThem
         if ui.button("Apply Font").clicked() || submit_enter {
             apply_font_spec = Some(mc.app.font_draft.clone());
         }
-        if (mc.app.glaza_config.ui.font_family.is_some()
+        if (mc.app.maozi_config.ui.font_family.is_some()
             || !mc.app.font_draft.is_empty()
             || mc.app.font_error.is_some())
             && ui.button("Default").clicked()
@@ -209,11 +209,11 @@ pub(super) fn draw_appearance_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiThem
         tui_key_label(
             ui,
             "ui.mono_size",
-            mc.app.glaza_config.ui.mono_size.is_some(),
+            mc.app.maozi_config.ui.mono_size.is_some(),
             t,
         );
         if let Some(next) = tui_stepper_f32(ui, "mono_size", cur_theme.mono_size, 0.5, 9.0, 22.0, t) {
-            mc.app.glaza_config.ui.mono_size = Some(next);
+            mc.app.maozi_config.ui.mono_size = Some(next);
             ui_changed = true;
         }
         ui.label(
@@ -228,11 +228,11 @@ pub(super) fn draw_appearance_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiThem
         tui_key_label(
             ui,
             "ui.body_size",
-            mc.app.glaza_config.ui.body_size.is_some(),
+            mc.app.maozi_config.ui.body_size.is_some(),
             t,
         );
         if let Some(next) = tui_stepper_f32(ui, "body_size", cur_theme.body_size, 0.5, 9.0, 22.0, t) {
-            mc.app.glaza_config.ui.body_size = Some(next);
+            mc.app.maozi_config.ui.body_size = Some(next);
             ui_changed = true;
         }
         ui.label(
@@ -247,11 +247,11 @@ pub(super) fn draw_appearance_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiThem
         tui_key_label(
             ui,
             "ui.row_height",
-            mc.app.glaza_config.ui.row_height.is_some(),
+            mc.app.maozi_config.ui.row_height.is_some(),
             t,
         );
         if let Some(next) = tui_stepper_f32(ui, "row_height", cur_theme.row_height, 1.0, 18.0, 40.0, t) {
-            mc.app.glaza_config.ui.row_height = Some(next);
+            mc.app.maozi_config.ui.row_height = Some(next);
             ui_changed = true;
         }
         ui.label(
@@ -268,7 +268,7 @@ pub(super) fn draw_appearance_tab(mc: &mut ModalCtx<'_>, ui: &mut Ui, t: &UiThem
 
     ui.add_space(6.0);
     ui.label(
-        RichText::new("Tip: custom color overrides can also be placed in ~/.config/glaza/theme.toml.")
+        RichText::new("Tip: custom color overrides can also be placed in ~/.config/maozi/theme.toml.")
             .monospace()
             .size(11.0)
             .color(t.text_muted),
