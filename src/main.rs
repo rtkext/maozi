@@ -1,4 +1,5 @@
 mod app;
+mod demo;
 mod state;
 mod ui;
 
@@ -25,6 +26,9 @@ enum CliCommand {
         start_dir: anyhow::Result<PathBuf>,
         cwd_file: Option<PathBuf>,
     },
+    DemoOnly {
+        demo_dir: PathBuf,
+    },
     Help,
     ListBundledPlugins,
     InstallPlugins {
@@ -39,12 +43,32 @@ fn parse_cli_args() -> Result<CliCommand, String> {
     let mut install_names: Vec<String> = Vec::new();
     let mut list_plugins = false;
     let mut bind_key = true;
+    let mut demo = false;
+    let mut demo_only = false;
+    let mut demo_dir: Option<PathBuf> = None;
 
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         let s = arg.to_string_lossy();
         if s == "-h" || s == "--help" {
             return Ok(CliCommand::Help);
+        } else if s == "--demo" {
+            demo = true;
+        } else if s == "--demo-only" {
+            demo = true;
+            demo_only = true;
+        } else if s == "--demo-dir" {
+            let dir = args
+                .next()
+                .ok_or_else(|| "--demo-dir requires a directory path".to_owned())?;
+            demo = true;
+            demo_dir = Some(PathBuf::from(dir));
+        } else if let Some(rest) = s.strip_prefix("--demo-dir=") {
+            if rest.is_empty() {
+                return Err("--demo-dir= requires a directory path".to_owned());
+            }
+            demo = true;
+            demo_dir = Some(PathBuf::from(rest));
         } else if s == "--list-bundled-plugins" {
             list_plugins = true;
         } else if s == "--install-plugins" {
@@ -80,6 +104,17 @@ fn parse_cli_args() -> Result<CliCommand, String> {
         });
     }
 
+    if demo {
+        let target = demo_dir.unwrap_or_else(demo::default_demo_dir);
+        if demo_only {
+            return Ok(CliCommand::DemoOnly { demo_dir: target });
+        }
+        return Ok(CliCommand::RunGui {
+            start_dir: demo::generate_demo_tree(&target),
+            cwd_file,
+        });
+    }
+
     let start_dir = match start_arg {
         Some(dir) => Ok(dir),
         None => env::current_dir().map(|cwd| {
@@ -106,6 +141,9 @@ USAGE:\n  \
   maozi [OPTIONS] [DIR]\n\n\
 OPTIONS:\n  \
   --cwd-file <PATH>            Write last active directory on quit\n  \
+  --demo                       Generate showcase file tree and launch Maozi in it\n  \
+  --demo-dir <PATH>            Use a custom directory for the generated demo tree\n  \
+  --demo-only                  Generate demo file tree, print its path, and exit\n  \
   --list-bundled-plugins       List third-party Yazi plugins bundled with Maozi\n  \
   --install-plugin <NAME|all>  Install a bundled plugin into Yazi config\n  \
   --install-plugins            Install all bundled plugins into Yazi config\n  \
@@ -138,6 +176,16 @@ fn main() -> eframe::Result<()> {
             print_usage();
             return Ok(());
         }
+        CliCommand::DemoOnly { demo_dir } => match demo::generate_demo_tree(&demo_dir) {
+            Ok(path) => {
+                println!("{}", path.display());
+                return Ok(());
+            }
+            Err(err) => {
+                eprintln!("Error: {err:#}");
+                process::exit(1);
+            }
+        },
         CliCommand::ListBundledPlugins => {
             let yazi_dir = discover_yazi_config_dir();
             let plugins = discover_bundled_plugins();
