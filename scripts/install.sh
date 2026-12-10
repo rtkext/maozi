@@ -120,10 +120,18 @@ detect_os() {
     esac
 }
 
+to_abspath() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s/%s\n' "$(pwd)" "$1" ;;
+    esac
+}
+
 TARGET_OS="$(detect_os)"
 if [ -z "$TARGET_DIR" ]; then
     TARGET_DIR="$REPO_ROOT/target"
 fi
+TARGET_DIR="$(to_abspath "$TARGET_DIR")"
 
 if [ "$TARGET_OS" = "macos" ]; then
     if [ -z "$APP_DIR" ]; then
@@ -142,6 +150,8 @@ if [ "$TARGET_OS" = "macos" ]; then
             BIN_DIR="/usr/local/bin"
         fi
     fi
+    APP_DIR="$(to_abspath "$APP_DIR")"
+    BIN_DIR="$(to_abspath "$BIN_DIR")"
 else
     if [ -z "$PREFIX" ]; then
         if [ "$MODE" = "user" ]; then
@@ -150,9 +160,11 @@ else
             PREFIX="/usr/local"
         fi
     fi
+    PREFIX="$(to_abspath "$PREFIX")"
     if [ -z "$BIN_DIR" ]; then
         BIN_DIR="$PREFIX/bin"
     fi
+    BIN_DIR="$(to_abspath "$BIN_DIR")"
 fi
 
 needs_priv_for_dir() {

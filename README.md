@@ -59,24 +59,25 @@ cargo run --locked -- /path/to/directory
 
 # Run the standalone Quick Look viewer binary directly on files
 cargo run --locked -p maozi-quicklook --bin maozi-ql -- /path/to/file
+
+# Launch with an auto-generated showcase workspace (PDF, DOCX, PNG, JPG, SVG, ZIP, code, bin)
+cargo run --locked -- --demo
 ```
 
-### Install to System
+### Packaging & Install (`Makefile` / `scripts/install.sh`)
 
-Use [scripts/install.sh](scripts/install.sh) to build release binaries and install **Maozi** into the system:
+Use [Makefile](Makefile) (which wraps [scripts/install.sh](scripts/install.sh) and platform image tools) to build app bundles, disk images, tarballs, and system installations:
 
-- **macOS:** builds and ad-hoc signs `Maozi.app` (`Info.plist`, generated `AppIcon.icns`, `maozi`, `maozi-ql`, and `Contents/Resources/third-party/yazi-plugins`) into `/Applications/Maozi.app` (or `~/Applications/Maozi.app` with `--user`) and creates CLI symlinks (`maozi`, `maozi-ql`) in `/usr/local/bin` (or `~/.local/bin` with `--user`).
-- **Linux:** installs `maozi`, `maozi-ql`, `third-party/yazi-plugins` under `share/maozi/`, application icon, and `maozi.desktop` into `/usr/local` (or `~/.local` with `--user`).
+- **macOS:** builds and ad-hoc signs `Maozi.app` (`Info.plist`, generated `AppIcon.icns`, `maozi`, `maozi-ql`, and `Contents/Resources/third-party/yazi-plugins`), packages `dist/Maozi-<version>-<arch>.dmg` and `.tar.gz`, and installs into `/Applications/Maozi.app` + `/usr/local/bin` (or `~/Applications` + `~/.local/bin` with `--user`).
+- **Linux:** stages/installs `maozi`, `maozi-ql`, `third-party/yazi-plugins` under `share/maozi/`, application icon, and `maozi.desktop` into `/usr/local` (or `~/.local` with `--user`).
 
 ```sh
-# System-wide install (macOS: /Applications + /usr/local/bin; Linux: /usr/local)
-./scripts/install.sh
-
-# User-local install without sudo (macOS: ~/Applications + ~/.local/bin; Linux: ~/.local)
-./scripts/install.sh --user
-
-# Uninstall
-./scripts/install.sh --uninstall        # or add --user to match install target
+make help               # List all build, packaging, demo & install targets
+make package            # Build Maozi.app + .dmg (macOS) and .tar.gz under dist/
+make install            # Install system-wide (macOS: /Applications; Linux: /usr/local)
+make install-user       # Install for current user without sudo
+make uninstall          # Remove system-wide install (or make uninstall-user)
+make demo               # Generate demo tree and launch Maozi GUI
 ```
 
 ### CLI Options (`maozi`)
@@ -86,6 +87,9 @@ maozi [OPTIONS] [DIR]
 
 OPTIONS:
   --cwd-file <PATH>            Write last active directory on quit
+  --demo                       Generate showcase file tree and launch Maozi in it
+  --demo-dir <PATH>            Use a custom directory for the generated demo tree
+  --demo-only                  Generate demo file tree, print its path, and exit
   --list-bundled-plugins       List third-party Yazi plugins bundled with Maozi
   --install-plugin <NAME|all>  Install a bundled plugin into Yazi config
   --install-plugins            Install all bundled plugins into Yazi config
