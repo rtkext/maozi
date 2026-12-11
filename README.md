@@ -1,29 +1,60 @@
+<div align="center">
+
 # Maozi
+
+**A hat for your duck.**
 
 Native GPU-accelerated desktop GUI wrapper over [Yazi](https://yazi-rs.github.io/) (`>= 26.9.1`) built in Rust with `eframe` / `egui`.
 
-Maozi runs an isolated headless Yazi instance in a hidden pseudo-terminal and drives tabs, navigation, sorting, selection, yanking/pasting, Trash/delete, plugins, and Undo through `ya exec` with zero browser wrapper.
+[![Rust 2024](https://img.shields.io/badge/rust-edition%202024-orange.svg)](#requirements)
+[![Yazi >= 26.9.1](https://img.shields.io/badge/yazi-%3E%3D%2026.9.1-blue.svg)](#requirements)
+[![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#features)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+<img src="assets/gh/preview.png" alt="Maozi desktop GUI over Yazi showing 3-column Miller view, syntax-highlighted Markdown preview, and status bar" width="900" />
+
+</div>
+
+---
+
+Maozi runs an isolated headless Yazi instance in a hidden pseudo-terminal and drives tabs, navigation, sorting, selection, yanking/pasting, Trash/delete, plugins, and Undo through `ya exec` — delivering a fast native desktop interface with zero browser wrapper.
+
+## Table of Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Build & Run](#build--run)
+- [Packaging & Install](#packaging--install)
+- [Configuration & Lua Extensions](#configuration--lua-extensions)
+- [Workspace Architecture](#workspace-architecture)
+- [Verification & Tests](#verification--tests)
+- [License](#license)
 
 ---
 
 ## Features
 
-- **Yazi-Backed Core & Split Panes**
-  - **Single mode:** 3-column Miller layout (`Parent` | `Current` | `Preview`) with draggable splitters.
-  - **Split mode** (`Cmd+\` horizontal / `Cmd+Shift+\` vertical): two independent file panes side-by-side or stacked (`Tab` to switch focus, `F6` to copy selection to the sibling pane) sharing a live preview pane.
-  - **Tabs & Navigation:** Yazi-backed tabs (`t`, `1`–`9`, `[`, `]`, `w`), clickable breadcrumbs / path bar (`Cmd+L`), real-time filtering (`/` or `f`), deep filename/content search (`S` / `Cmd+Shift+F`), and Zoxide jump.
-- **Native Preview & Standalone Quick Look (`maozi-quicklook` / `maozi-ql`)**
-  - **Text & Code:** Syntax-highlighted previews with line numbers, inline text editor in Quick Look, and SHA-256 + file/folder metadata inspector.
-  - **Documents:** Multi-page PDF rendering (`CoreGraphics` on macOS, `pdftoppm` / `pdfinfo` fallback elsewhere) and Office previews (`docx`, `xlsx`, `pptx`, `odt`, `ods`, `odp`, `rtf` via built-in XML/RTF extraction and optional LibreOffice pagination).
-  - **Media & Binaries:** GPU-scaled image textures (with bounded LRU cache), SVG rendering, RAW/HEIC/disk-image inspection, hex dump viewer for binaries, and video/audio playback (`ffmpeg`/`ffprobe` + `cpal`).
-  - **Archives:** Archive entry inspection and undoable in-place extraction (`zip`, `tar`, `7z`, with built-in pure-Rust ZIP reader fallback).
-- **File Operations & Universal Undo**
-  - Multi-select (`Space`, `v`), copy/cut/paste (`y`/`x`/`p`/`P`) with conflict detection, create (`a`), rename (`r`), Trash (`d` / `Delete` / `Backspace`), permanent delete (`D`), and Undo (`Cmd+Z` / `Ctrl+Z`) backed by inode/file-identity matching across OS Trash backends (macOS, XDG Trash with `.trashinfo` cleanup, Windows).
-- **Yazi-First Configuration & Settings UI**
-  - Reads `~/.config/yazi/` untouched as the base layer and stores non-destructive overlays in `~/.config/maozi/{config.toml, keymap.toml, theme.toml}`.
-  - Includes a terminal-styled Settings modal (`Cmd+,` / `F1` / `⚙`) for General (`[mgr]`/`[preview]`/`[tools]`), Appearance (themes, Yazi flavors, validated font picker, configurable toolbar styles and SVG icons), Keybindings (`Yazi + GUI Extras` or `Strict Yazi Defaults` with live chord capture), Plugins, and Config inspection.
-- **Cross-Platform Platform Abstraction (`maozi-platform`)**
-  - Isolates macOS, Linux, and Windows integrations (file launchers, terminal plans, OS Trash, MIME/magic detection, font discovery, archive/media helpers, and external CLI overrides).
+### Yazi-Backed Core & Split Panes
+- **3-Column Miller Layout:** Classic `Parent | Current | Preview` columns with draggable splitters and virtualized directory rendering.
+- **Split Panes (`Cmd+\` / `Cmd+Shift+\`):** Side-by-side or stacked dual file panes sharing a live right-hand preview pane (`Tab` to switch focus, `F6` to copy selection across panes, `Cmd+P` to toggle preview).
+- **Tabs & Fast Navigation:** Yazi-backed tabs (`t`, `1`–`9`, `[`, `]`, `w`), clickable breadcrumbs and path bar (`Cmd+L`), live filtering (`/` or `f`), deep filename/content search (`S` / `Cmd+Shift+F`), and Zoxide jump.
+
+### Native Preview & Standalone Quick Look (`maozi-quicklook` / `maozi-ql`)
+- **Text, Code & Metadata:** Syntax-highlighted previews with line numbers, line wrapping, inline Quick Look text editor, and collapsible `METADATA` inspector (kind, size, timestamps, permissions, default application, SHA-256).
+- **Documents:** Multi-page PDF rasterization (`CoreGraphics` on macOS, `pdftoppm` / `pdfinfo` fallback elsewhere) and Office previews (`docx`, `xlsx`, `pptx`, `odt`, `ods`, `odp`, `rtf` via built-in XML/RTF extractor and optional LibreOffice layout pagination).
+- **Media, Disk Images & Binaries:** GPU-scaled still images with a bounded LRU cache, SVG rendering, RAW/HEIC & macOS `hdiutil` disk-image inspection, hex dump viewer for binaries, and video/audio playback (`ffmpeg`/`ffprobe` + `cpal`).
+- **Archives:** Archive entry inspection (`zip`, `tar`, `7z`) and undoable in-place extraction with a built-in pure-Rust ZIP reader fallback.
+
+### File Operations & Universal Undo
+- **Full File Workflow:** Multi-select (`Space`, `v`), copy/cut/paste (`y`/`x`/`p`/`P`) with conflict detection, create (`a`), rename (`r`), open with default/selected app, reveal in file manager, OS Trash (`d` / `Delete` / `Backspace`), and permanent delete (`D`).
+- **Universal Undo (`Cmd+Z` / `Ctrl+Z`):** Reverts Trash deletions (file-identity matching across macOS `~/.Trash`, XDG Trash with `.trashinfo` cleanup, and Windows Trash), renames, creations, and copy/move operations.
+
+### Yazi-First Config & Terminal-Styled Settings (`Cmd+,` / `F1` / `⚙`)
+- **Non-Destructive Overlays:** Reads `~/.config/yazi/` untouched (`yazi.toml`, `keymap.toml`, `theme.toml`, flavors, `init.lua`, `package.toml`, `plugins/`) and stores Maozi overrides in `~/.config/maozi/{config.toml, keymap.toml, theme.toml}`.
+- **Settings Modal:** Dedicated tabs for **General** (`[mgr]`/`[preview]`/`[tools]`), **Appearance** (themes, Yazi flavors, validated font picker, configurable toolbar styles and SVG icons), **Keybindings** (`Yazi + GUI Extras` or `Strict Yazi Defaults` with live chord capture and which-key hints), **Plugins**, and **Config Files**.
+
+### Cross-Platform Platform Layer (`maozi-platform`)
+- Clean isolation of macOS, Linux, and Windows integrations (file/app/terminal launchers, OS Trash, MIME extension & magic-byte sniffing, font discovery, archive/media/PDF/Office helpers, and external CLI overrides via `[tools]` or `MAOZI_TOOL_*`).
 
 ---
 
@@ -31,11 +62,11 @@ Maozi runs an isolated headless Yazi instance in a hidden pseudo-terminal and dr
 
 ### Required
 - **Rust toolchain** (Cargo workspace using **Rust edition 2024**)
-- **`yazi` and `ya`** (`>= 26.9.1`) installed and resolvable on `PATH` (or via `[tools]` overrides / `MAOZI_TOOL_YAZI` & `MAOZI_TOOL_YA`)
-- On macOS: Xcode Command Line Tools (`CoreFoundation`, `CoreServices`, `CoreGraphics`, `ImageIO` frameworks)
+- **`yazi` and `ya`** (`>= 26.9.1`) on `PATH` (or configured via `[tools]` / `MAOZI_TOOL_YAZI` & `MAOZI_TOOL_YA`)
+- **macOS:** Xcode Command Line Tools (`CoreFoundation`, `CoreServices`, `CoreGraphics`, `ImageIO` frameworks)
 
 ### Optional CLI Tools
-Maozi discovers optional binaries via `MAOZI_TOOL_<NAME>`, `[tools]` in `~/.config/maozi/config.toml`, `PATH`, and OS standard locations, falling back to built-in Rust or native OS handlers where supported:
+Maozi resolves optional binaries via `MAOZI_TOOL_<NAME>`, `[tools]` in `~/.config/maozi/config.toml`, `PATH`, and OS standard locations, falling back to built-in Rust or native OS handlers where supported:
 
 | Purpose | Optional Binaries | Built-in / OS Fallback |
 | --- | --- | --- |
@@ -64,22 +95,6 @@ cargo run --locked -p maozi-quicklook --bin maozi-ql -- /path/to/file
 cargo run --locked -- --demo
 ```
 
-### Packaging & Install (`Makefile` / `scripts/install.sh`)
-
-Use [Makefile](Makefile) (which wraps [scripts/install.sh](scripts/install.sh) and platform image tools) to build app bundles, disk images, tarballs, and system installations:
-
-- **macOS:** builds and ad-hoc signs `Maozi.app` (`Info.plist`, generated `AppIcon.icns`, `maozi`, `maozi-ql`, and `Contents/Resources/third-party/yazi-plugins`), packages `dist/Maozi-<version>-<arch>.dmg` and `.tar.gz`, and installs into `/Applications/Maozi.app` + `/usr/local/bin` (or `~/Applications` + `~/.local/bin` with `--user`).
-- **Linux:** stages/installs `maozi`, `maozi-ql`, `third-party/yazi-plugins` under `share/maozi/`, application icon, and `maozi.desktop` into `/usr/local` (or `~/.local` with `--user`).
-
-```sh
-make help               # List all build, packaging, demo & install targets
-make package            # Build Maozi.app + .dmg (macOS) and .tar.gz under dist/
-make install            # Install system-wide (macOS: /Applications; Linux: /usr/local)
-make install-user       # Install for current user without sudo
-make uninstall          # Remove system-wide install (or make uninstall-user)
-make demo               # Generate demo tree and launch Maozi GUI
-```
-
 ### CLI Options (`maozi`)
 
 ```text
@@ -99,6 +114,24 @@ OPTIONS:
 
 ---
 
+## Packaging & Install
+
+Use [Makefile](Makefile) (which wraps [scripts/install.sh](scripts/install.sh) and platform image tools) to build app bundles, disk images, tarballs, and system installations:
+
+- **macOS:** builds and ad-hoc signs `Maozi.app` (`Info.plist`, generated `AppIcon.icns`, `maozi`, `maozi-ql`, and `Contents/Resources/third-party/yazi-plugins`), packages `dist/Maozi-<version>-<arch>.dmg` and `.tar.gz`, and installs into `/Applications/Maozi.app` + `/usr/local/bin` (or `~/Applications` + `~/.local/bin` with `--user`).
+- **Linux:** stages/installs `maozi`, `maozi-ql`, `third-party/yazi-plugins` under `share/maozi/`, application icon, and `maozi.desktop` into `/usr/local` (or `~/.local` with `--user`).
+
+```sh
+make help               # List all build, packaging, demo & install targets
+make package            # Build Maozi.app + .dmg (macOS) and .tar.gz under dist/
+make install            # Install system-wide (macOS: /Applications; Linux: /usr/local)
+make install-user       # Install for current user without sudo
+make uninstall          # Remove system-wide install (or make uninstall-user)
+make demo               # Generate demo tree and launch Maozi GUI
+```
+
+---
+
 ## Configuration & Lua Extensions
 
 ### Config Paths
@@ -114,7 +147,7 @@ cargo run --locked -- --list-bundled-plugins
 cargo run --locked -- --install-plugin restore
 ```
 
-Inside `~/.config/yazi/init.lua` and Yazi plugins, `_G.maozi` provides GUI integration (`maozi.is_gui == true`):
+Inside `~/.config/yazi/init.lua` and Yazi plugins, `_G.maozi` exposes GUI integration (`maozi.is_gui == true`):
 
 - `maozi.notify(title, content, level)` / `ya.notify { ... }` — push toast notifications
 - `maozi.set_badge(path, text, color)` / `maozi.badge_provider(name, fn)` — render per-file pane badges
@@ -127,7 +160,7 @@ Inside `~/.config/yazi/init.lua` and Yazi plugins, `_G.maozi` provides GUI integ
 
 The Cargo workspace enforces a strict acyclic downward dependency graph (no UI dependencies in lower crates):
 
-- **`maozi`** (`src/`): Desktop application shell (`main.rs`, `state/`, `app/`, `ui/`)
+- **`maozi`** (`src/`): Desktop application shell (`main.rs`, `demo.rs`, `state/`, `app/`, `ui/`)
 - **`maozi-keymap`**: Action catalog, chord matching, `YaziPlus`/`StrictYazi` presets, TOML persistence
 - **`maozi-theme`**: Color tokens, Yazi flavor/theme parsing, overlay theme manager
 - **`maozi-preview`**: Async preview dispatcher, search (`fd`/`rg`/Rust), syntax tokenization, SHA-256
